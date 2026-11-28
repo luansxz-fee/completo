@@ -17,23 +17,44 @@ O arquivo `back/.env` (com a senha do MongoDB, a senha de app do Gmail e o `JWT_
    O histórico antigo ainda contém os segredos: por isso o passo 1–3 é obrigatório. (Opcional: limpar o histórico com `git filter-repo --path back/.env --invert-paths`.)
 5. `NODE_ENV=development` no ambiente de produção fazia a recuperação de senha devolver o código na resposta (qualquer pessoa conseguiria tomar uma conta). **Isso foi corrigido no código**, e mesmo assim use `NODE_ENV=production` no Render.
 
-## 1. E-mail real (verificação de conta, recuperação, lembretes) — Brevo
-O plano gratuito do Render **bloqueia SMTP** (portas 25/465/587), então o envio via Gmail/SMTP não funciona lá. O MedSync usa a **API HTTPS do Brevo** (grátis: 300 e-mails/dia).
+## 1. Cadastro sem código + e-mail só para recuperar a senha e lembrar
+**Cadastro:** a pessoa digita nome, e-mail e senha e **entra na hora**. Nada é enviado por e-mail. O servidor apenas confere se o endereço parece real:
+* formato válido;
+* o **domínio existe e recebe e-mail** (consulta DNS, como `gmail.com`, `empresa.com.br`);
+* não é e-mail **temporário/descartável** (mailinator, yopmail…);
+* não tem **erro de digitação comum** (`gmial.com`, `hotmial.com`…): o site avisa e oferece o botão "Usar maria@gmail.com";
+* provedores conhecidos (Gmail, Outlook, Hotmail, Yahoo, iCloud, UOL…) passam direto; se o DNS do servidor estiver fora do ar, **ninguém é barrado** por isso.
 
-1. Crie a conta em brevo.com → **SMTP & API → API Keys → Generate** → copie a chave.
-2. **Senders, Domains & Dedicated IPs → Senders → Add a sender**: cadastre o e-mail que será o remetente (pode ser um Gmail) e confirme o e-mail que o Brevo enviar.
-3. No Render, defina `BREVO_API_KEY` e `EMAIL_REMETENTE="MedSync <esse-email@gmail.com>"`.
-4. Teste: crie uma conta no site → o código de 6 dígitos deve chegar (veja o spam na primeira vez).
+> Limite honesto: sem enviar uma mensagem não há como saber se **a caixa** existe. `asdkjh@gmail.com` tem formato e domínio reais e passa.
 
-## 2. Notificações push (navegador / PWA)
-```bash
-cd web/back && npm install && npm run gerar-vapid
-```
-Copie `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` para o Render. No site: **Perfil → Notificações → Ativar → Testar**.
-No iPhone/iPad as notificações web só funcionam com o site instalado (Compartilhar → *Adicionar à Tela de Início*).
+**O código só aparece em "Esqueci minha senha"** (e os lembretes por e-mail). Isso precisa de um provedor de e-mail, configurado **uma vez** por você no Render, e vale para qualquer endereço:
+
+| Provedor | Entrega para qualquer endereço? |
+|---|---|
+| **Brevo** (recomendado) | ✅ Sim. 300 e-mails/dia grátis; basta um remetente verificado (pode ser um Gmail), sem domínio próprio |
+| Resend sem domínio verificado | ❌ Só entrega ao e-mail do dono da conta (modo de teste). O servidor detecta e avisa no log |
+| Resend com domínio verificado | ✅ Sim |
+| SMTP/Gmail no Render gratuito | ❌ Bloqueado pela plataforma |
+
+**Configurar o Brevo (5 minutos):**
+1. brevo.com → crie a conta → **SMTP & API → API Keys → Generate** → copie a chave.
+2. **Senders, Domains & Dedicated IPs → Senders → Add a sender**: cadastre o e-mail remetente e confirme o e-mail que o Brevo enviar.
+3. No Render defina `BREVO_API_KEY` e `EMAIL_REMETENTE="MedSync <esse-email@gmail.com>"` (e remova `RESEND_API_KEY`/`EMAIL_PROVIDER=resend`, se existirem).
+4. Teste para qualquer endereço (use o seu `CRON_SECRET`):
+   `https://SEU-BACKEND.onrender.com/api/interno/diagnostico?segredo=SEU_CRON_SECRET&enviarPara=qualquer@email.com`
+   A resposta mostra o provedor ativo, avisos e se o envio de teste deu certo (`"ok": true`) ou o motivo da falha.
+
+Sem provedor configurado, o cadastro e o login funcionam normalmente; só "Esqueci minha senha" avisa que está indisponível (em vez de fingir que enviou).
+> Contas criadas na época em que havia código passam a entrar normalmente com a senha, sem etapa extra.
+
+## 2. Notificações push: não há nada para configurar
+O servidor **gera as chaves de push sozinho** na primeira inicialização e as guarda no banco. Cada pessoa só toca em **Ativar** (no banner da tela inicial ou em Perfil → Lembretes e notificações).
+* Android e computador: funciona direto no navegador.
+* iPhone/iPad: a Apple só permite notificações para sites **instalados na Tela de Início**. O site mostra o passo a passo ilustrado ("Como instalar"); enquanto isso os lembretes por e-mail funcionam.
+* Ao sair da conta, o aparelho deixa de receber os avisos dela (importante em aparelho compartilhado).
 
 ## 3. Back-end no Render (variáveis de ambiente)
-`MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `FRONTEND_URL=https://SEU-SITE.vercel.app`, `BREVO_API_KEY`, `EMAIL_REMETENTE`, `VAPID_*`, `CRON_SECRET` (qualquer texto longo). Modelo completo: `web/back/.env.example`.
+`MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `FRONTEND_URL=https://SEU-SITE.vercel.app`, `BREVO_API_KEY`, `EMAIL_REMETENTE`, `CRON_SECRET` (qualquer texto longo). Modelo completo: `web/back/.env.example`.
 Build: `npm install` · Start: `npm start`. Confira `https://SEU-BACKEND/api/health`.
 Depois do primeiro deploy rode uma vez `npm run setup-db` (consolida doses duplicadas antigas e cria os índices; o servidor também faz isso ao iniciar).
 

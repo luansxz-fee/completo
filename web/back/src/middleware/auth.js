@@ -1,7 +1,6 @@
 const jwt = require('jsonwebtoken');
 const UsuarioModel = require('../models/UserModel');
 const { env } = require('../config/env');
-const { verificacaoObrigatoria } = require('../services/emailService');
 
 async function autenticar(req, res, next) {
   try {
@@ -24,19 +23,10 @@ async function autenticar(req, res, next) {
       return res.status(401).json({ sucesso: false, mensagem: 'Usuário não encontrado' });
     }
 
-    // Sessões antigas (de antes da verificação de e-mail) também precisam confirmar.
-    if (!usuario.email_verificado && !verificacaoObrigatoria()) {
-      await UsuarioModel.marcarEmailVerificado(usuario._id); // verificação dispensada: não trava a conta
-      usuario.email_verificado = true;
-    }
+    // Contas antigas que ainda constavam como "não confirmadas": nada a exigir.
     if (!usuario.email_verificado) {
-      return res.status(403).json({
-        sucesso: false,
-        codigo: 'EMAIL_NAO_VERIFICADO',
-        requerVerificacao: true,
-        email: usuario.email,
-        mensagem: 'Confirme o seu e-mail para continuar.',
-      });
+      await UsuarioModel.marcarEmailVerificado(usuario._id);
+      usuario.email_verificado = true;
     }
 
     req.usuarioId = usuario._id.toString();

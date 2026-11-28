@@ -1,6 +1,9 @@
 /**
  * Envio de e-mails.
  *
+ * Usado para: recuperação de senha, lembretes de dose, alertas a cuidadores e convites.
+ * (O cadastro NÃO envia e-mail.)
+ *
  * Provedores (escolhidos por EMAIL_PROVIDER ou automaticamente pelas chaves):
  *   - brevo   : API HTTPS (BREVO_API_KEY)  → recomendado: 300 e-mails/dia grátis
  *               e permite remetente verificado (ex.: seu Gmail), sem domínio próprio.
@@ -27,19 +30,6 @@ function emailConfigurado() {
   return escolherProvedor() !== 'console';
 }
 
-/**
- * A confirmação de e-mail por código é OBRIGATÓRIA quando existe um provedor real
- * configurado. Sem provedor (o código nunca chegaria) ela é dispensada automaticamente,
- * para que qualquer pessoa consiga criar conta e entrar. Force com VERIFICACAO_EMAIL=
- * obrigatoria | dispensada.
- */
-function verificacaoObrigatoria() {
-  const modo = (process.env.VERIFICACAO_EMAIL || '').toLowerCase();
-  if (modo === 'obrigatoria') return true;
-  if (modo === 'dispensada') return false;
-  return emailConfigurado();
-}
-
 function diagnostico() {
   const provedor = escolherProvedor();
   const de = remetente();
@@ -52,7 +42,6 @@ function diagnostico() {
     provedor,
     configurado: provedor !== 'console',
     remetente: de.email,
-    verificacaoEmail: verificacaoObrigatoria() ? 'obrigatoria' : 'dispensada',
     avisos,
   };
 }
@@ -204,20 +193,6 @@ const primeiroNome = (nome) => escapar(String(nome || '').trim().split(' ')[0] |
 /* ---------------------------------------------------------------- *
  * E-mails do sistema
  * ---------------------------------------------------------------- */
-async function enviarCodigoVerificacao(destino, nome, codigo) {
-  return enviar({
-    para: destino,
-    assunto: `${codigo} é o seu código de verificação do MedSync`,
-    html: layout({
-      titulo: 'Confirme o seu e-mail',
-      introducao: `Olá, ${primeiroNome(nome)}! Para ativar a sua conta, digite o código abaixo no MedSync.`,
-      codigo,
-      rodapeCodigo: 'Válido por 15 minutos',
-    }),
-    texto: `Olá, ${String(nome).split(' ')[0]}!\n\nSeu código de verificação do MedSync é: ${codigo}\nEle vale por 15 minutos.\n\nSe você não criou uma conta, ignore este e-mail.`,
-  });
-}
-
 async function enviarEmailRecuperacao(destino, nome, codigo) {
   return enviar({
     para: destino,
@@ -289,11 +264,9 @@ async function enviarEstoqueBaixo(destino, nome, { medicamento, restante }) {
 module.exports = {
   enviar,
   emailConfigurado,
-  verificacaoObrigatoria,
   diagnostico,
   escolherProvedor,
   ultimosEmails,
-  enviarCodigoVerificacao,
   enviarEmailRecuperacao,
   enviarLembreteDose,
   enviarAlertaCuidador,

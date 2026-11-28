@@ -50,10 +50,12 @@ async function requisicao<T>(
     if (resposta.status === 401 && autenticado) {
       window.dispatchEvent(new CustomEvent(EVENTO_SESSAO_INVALIDA));
     }
-    const detalhe = Array.isArray(dados?.erros) && dados.erros.length
-      ? ' ' + dados.erros.map((e: any) => (typeof e === 'string' ? e : e.mensagem)).join(' ')
-      : '';
-    throw new ApiError((dados?.mensagem || `Erro ${resposta.status}`) + (typeof dados?.mensagem === 'string' && detalhe ? '' : detalhe), resposta.status, dados);
+    // Erros de validação: mostra o motivo real (ex.: "Digite um e-mail válido."), não o genérico "Dados inválidos".
+    const lista: string[] = Array.isArray(dados?.erros)
+      ? dados.erros.map((e: any) => (typeof e === 'string' ? e : e?.mensagem)).filter(Boolean)
+      : [];
+    const mensagem = lista.length ? lista.join(' ') : dados?.mensagem || `Erro ${resposta.status}`;
+    throw new ApiError(mensagem, resposta.status, dados);
   }
   return dados as T;
 }
@@ -65,10 +67,6 @@ export const api = {
   auth: {
     registrar: (nome: string, email: string, senha: string, fusoHorario?: string) =>
       requisicao<any>('POST', '/auth/registrar', { nome, email, senha, fusoHorario }, SEM_AUTH),
-    verificarEmail: (email: string, codigo: string) =>
-      requisicao<any>('POST', '/auth/verificar-email', { email, codigo }, SEM_AUTH),
-    reenviarVerificacao: (email: string) =>
-      requisicao<any>('POST', '/auth/reenviar-verificacao', { email }, SEM_AUTH),
     login: (email: string, senha: string, fusoHorario?: string) =>
       requisicao<any>('POST', '/auth/login', { email, senha, fusoHorario }, SEM_AUTH),
     eu: () => requisicao<any>('GET', '/auth/eu'),

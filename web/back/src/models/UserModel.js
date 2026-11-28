@@ -10,7 +10,7 @@ const usuarioSchema = new mongoose.Schema(
     senha: { type: String, required: true },
     avatar: { type: String, default: null },
 
-    // Verificação real de e-mail (código de 6 dígitos enviado por e-mail).
+    // E-mail checado no cadastro (formato, domínio que recebe e-mail, não-descartável). Sem código.
     email_verificado: { type: Boolean, default: false },
     email_verificado_em: { type: Date, default: null },
 
@@ -74,6 +74,8 @@ const UsuarioModel = {
       email: email.toLowerCase().trim(),
       senha: await this.hash(senha),
       fuso_horario: fusoValido(fusoHorario) ? fusoHorario : FUSO_PADRAO,
+      email_verificado: true,
+      email_verificado_em: new Date(),
     });
     return novo.save();
   },

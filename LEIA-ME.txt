@@ -1,0 +1,31 @@
+ARQUIVOS NOVOS:
+  + web/back/src/services/emailRealService.js
+
+ARQUIVOS ALTERADOS:
+  ~ README.md
+  ~ app/README.md
+  ~ app/lib/main.dart
+  ~ docs/GUIA-DE-DEPLOY.md
+  ~ docs/VERIFICACAO.md
+  ~ web/back/.env.example
+  ~ web/back/README.md
+  ~ web/back/src/app.js
+  ~ web/back/src/controllers/AuthController.js
+  ~ web/back/src/middleware/auth.js
+  ~ web/back/src/models/CodigoModel.js
+  ~ web/back/src/models/UserModel.js
+  ~ web/back/src/routes/authRoutes.js
+  ~ web/back/src/services/emailService.js
+  ~ web/back/test/api.test.js
+  ~ web/front/src/components/AppRouter.tsx
+  ~ web/front/src/context/AuthContext.tsx
+  ~ web/front/src/pages/LoginPage.tsx
+  ~ web/front/src/pages/ProfilePage.tsx
+  ~ web/front/src/pages/RegisterPage.tsx
+  ~ web/front/src/services/api.ts
+
+ARQUIVOS PARA APAGAR:
+  - app/lib/pages/verify_email_page.dart
+  - web/front/src/pages/VerifyEmailPage.tsx
+
+Copie por cima do projeto mantendo as pastas e apague os listados em PARA APAGAR.

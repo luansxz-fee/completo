@@ -104,7 +104,7 @@ export default function ProfilePage({ navigate }: Props) {
                 <button type="button" className="btn btn--ghost btn--xs" onClick={() => setEditando(true)} aria-label="Editar nome"><span aria-hidden="true">✏️</span></button>
               </div>
             )}
-            <p className="profile-email">{usuario?.email} {usuario?.emailVerificado && <span className="badge badge--success"><span aria-hidden="true">✓</span> verificado</span>}</p>
+            <p className="profile-email">{usuario?.email}</p>
             {desde && <p className="profile-joined">Membro desde {new Date(desde).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</p>}
           </div>
         </div>

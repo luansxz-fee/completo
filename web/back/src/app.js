@@ -54,7 +54,6 @@ function criarApp() {
       horario: new Date().toISOString(),
       banco: bancoOk ? 'conectado' : 'desconectado',
       email: emailService.escolherProvedor(),
-      verificacaoEmail: emailService.verificacaoObrigatoria() ? 'obrigatoria' : 'dispensada',
       push: pushService.pushHabilitado() ? 'ativo' : 'inativo',
     });
   });

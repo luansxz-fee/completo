@@ -6,7 +6,7 @@
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'segredo-de-teste-com-mais-de-trinta-e-dois-caracteres';
 process.env.EMAIL_PROVIDER = 'console';
-process.env.VERIFICACAO_EMAIL = 'obrigatoria';
+process.env.VALIDAR_EMAIL_DNS = 'false'; // nos testes o DNS é simulado (veja os testes de e-mail real)
 process.env.BCRYPT_ROUNDS = '4';
 process.env.CRON_SECRET = 'cron-teste';
 process.env.FRONTEND_URL = 'http://localhost:5173';
@@ -18,6 +18,7 @@ const mongoose = require('mongoose');
 const { criarApp } = require('../src/app');
 const email = require('../src/services/emailService');
 const push = require('../src/services/pushService');
+const emailReal = require('../src/services/emailRealService');
 const lembretes = require('../src/services/lembreteService');
 const { dataLocal, somarDias } = require('../src/utils/tempo');
 
@@ -39,15 +40,14 @@ async function req(metodo, caminho, corpo, { token, paciente } = {}) {
 
 const ultimoCodigo = (para) => {
   const m = [...email.ultimosEmails].reverse().find((e) => e.para === para);
-  return m?.texto.match(/\b(\d{6})\b/)?.[1] || m?.texto.match(/: ([A-Z2-9]{8})\b/)?.[1];
+  return m?.texto.match(/: ([A-Z2-9]{8})\b/)?.[1];
 };
 
 async function criarUsuario(nome, endereco) {
   const senha = 'Senha@123';
-  let r = await req('POST', '/api/auth/registrar', { nome, email: endereco, senha });
-  assert.equal(r.status, 201);
-  r = await req('POST', '/api/auth/verificar-email', { email: endereco, codigo: ultimoCodigo(endereco) });
-  assert.equal(r.status, 200);
+  const r = await req('POST', '/api/auth/registrar', { nome, email: endereco, senha });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.ok(r.json.token, 'o cadastro já devolve a sessão (sem código)');
   return { token: r.json.token, id: r.json.usuario.id, email: endereco, senha };
 }
 
@@ -68,45 +68,6 @@ test.after(async () => {
   servidor.close();
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
-});
-
-test('cadastro exige e-mail verificado e nunca devolve token antes disso', async () => {
-  const e = 'ana@teste.com';
-  let r = await req('POST', '/api/auth/registrar', { nome: 'Ana Souza', email: e, senha: 'Senha@123' });
-  assert.equal(r.status, 201);
-  assert.equal(r.json.requerVerificacao, true);
-  assert.equal(r.json.token, undefined);
-  assert.equal(r.json.codigoDesenvolvimento, undefined, 'código não pode vazar na resposta');
-
-  // login antes de verificar → 403 e reenvia código
-  r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
-  assert.equal(r.status, 403);
-  assert.equal(r.json.requerVerificacao, true);
-
-  // código errado
-  r = await req('POST', '/api/auth/verificar-email', { email: e, codigo: '000000' });
-  assert.equal(r.status, 400);
-
-  // código certo
-  const codigo = ultimoCodigo(e);
-  assert.match(codigo, /^\d{6}$/);
-  r = await req('POST', '/api/auth/verificar-email', { email: e, codigo });
-  assert.equal(r.status, 200);
-  assert.ok(r.json.token);
-
-  r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
-  assert.equal(r.status, 200);
-});
-
-test('código de verificação bloqueia após 5 tentativas erradas', async () => {
-  const e = 'bruto@teste.com';
-  await req('POST', '/api/auth/registrar', { nome: 'Bruto Forca', email: e, senha: 'Senha@123' });
-  const certo = ultimoCodigo(e);
-  let ultimo;
-  for (let i = 0; i < 5; i++) ultimo = await req('POST', '/api/auth/verificar-email', { email: e, codigo: certo === '111111' ? '222222' : '111111' });
-  assert.equal(ultimo.status, 400);
-  const r = await req('POST', '/api/auth/verificar-email', { email: e, codigo: certo });
-  assert.equal(r.status, 429, 'depois de 5 erros nem o código certo vale');
 });
 
 test('recuperação de senha: código não vaza e funciona uma única vez', async () => {
@@ -353,46 +314,6 @@ test('push: chaves VAPID são geradas sozinhas, guardadas no banco e estáveis',
   assert.equal(r.json.chave, antes);
 });
 
-test('sem provedor de e-mail o cadastro NÃO trava: entra direto (verificação dispensada)', async () => {
-  process.env.VERIFICACAO_EMAIL = 'dispensada';
-  try {
-    const e = 'livre@teste.com';
-    let r = await req('POST', '/api/auth/registrar', { nome: 'Pessoa Livre', email: e, senha: 'Senha@123' });
-    assert.equal(r.status, 201);
-    assert.equal(r.json.verificacaoDispensada, true);
-    assert.ok(r.json.token, 'já devolve a sessão');
-    r = await req('GET', '/api/auth/eu', null, { token: r.json.token });
-    assert.equal(r.status, 200);
-    r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
-    assert.equal(r.status, 200);
-  } finally {
-    process.env.VERIFICACAO_EMAIL = 'obrigatoria';
-  }
-});
-
-test('conta antiga não confirmada consegue entrar quando a verificação é dispensada', async () => {
-  const e = 'antiga@teste.com';
-  await req('POST', '/api/auth/registrar', { nome: 'Conta Antiga', email: e, senha: 'Senha@123' }); // fica pendente
-  let r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
-  assert.equal(r.status, 403);
-  process.env.VERIFICACAO_EMAIL = 'dispensada';
-  try {
-    r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
-    assert.equal(r.status, 200);
-  } finally {
-    process.env.VERIFICACAO_EMAIL = 'obrigatoria';
-  }
-});
-
-test('o código vai para o e-mail digitado por cada pessoa (nunca para uma conta fixa)', async () => {
-  for (const e of ['um@teste.com', 'dois@outro.org', 'tres@qualquer.com.br']) {
-    await req('POST', '/api/auth/registrar', { nome: 'Pessoa Teste', email: e, senha: 'Senha@123' });
-    const enviado = [...email.ultimosEmails].reverse().find((m) => m.para === e);
-    assert.ok(enviado, `deveria ter enviado para ${e}`);
-    assert.match(enviado.texto, /\b\d{6}\b/);
-  }
-});
-
 test('diagnóstico do servidor exige o segredo e testa o envio para qualquer endereço', async () => {
   let r = await req('GET', '/api/interno/diagnostico');
   assert.equal(r.status, 401);
@@ -401,4 +322,101 @@ test('diagnóstico do servidor exige o segredo e testa o envio para qualquer end
   assert.equal(r.json.testeEmail.ok, true);
   assert.equal(r.json.push.ativo, true);
   assert.ok(Array.isArray(r.json.email.avisos));
+  assert.equal(r.json.email.verificacaoEmail, undefined);
+});
+
+test('cadastro entra direto: sem código e sem enviar nenhum e-mail', async () => {
+  const antes = email.ultimosEmails.length;
+  const e = 'direto@teste.com';
+  let r = await req('POST', '/api/auth/registrar', { nome: 'Pessoa Direta', email: e, senha: 'Senha@123' });
+  assert.equal(r.status, 201);
+  assert.ok(r.json.token);
+  assert.equal(r.json.requerVerificacao, undefined);
+  assert.equal(email.ultimosEmails.length, antes, 'cadastrar não pode disparar e-mail');
+  r = await req('GET', '/api/auth/eu', null, { token: r.json.token });
+  assert.equal(r.status, 200);
+  r = await req('POST', '/api/auth/login', { email: e, senha: 'Senha@123' });
+  assert.equal(r.status, 200);
+  // repetir o mesmo e-mail
+  r = await req('POST', '/api/auth/registrar', { nome: 'Outra Pessoa', email: e.toUpperCase(), senha: 'Senha@123' });
+  assert.equal(r.status, 409);
+});
+
+test('e-mail falso é recusado no cadastro (formato, descartável, digitação, domínio inexistente)', async () => {
+  process.env.VALIDAR_EMAIL_DNS = 'true';
+  emailReal.definirResolvedor({
+    mx: async (d) => { if (d === 'real.com.br' || d === 'gmail.com') return [{ exchange: 'mx.real.com.br', priority: 10 }]; const e = new Error('nx'); e.code = 'ENOTFOUND'; throw e; },
+    a: async (d) => { if (d === 'so-a.com') return ['1.2.3.4']; const e = new Error('nx'); e.code = 'ENOTFOUND'; throw e; },
+    aaaa: async () => { const e = new Error('nx'); e.code = 'ENODATA'; throw e; },
+  });
+  try {
+    const tenta = (e) => req('POST', '/api/auth/registrar', { nome: 'Teste Falso', email: e, senha: 'Senha@123' });
+
+    let r = await tenta('semarroba');
+    assert.equal(r.status, 422);
+    r = await tenta('a..b@real.com.br');
+    assert.equal(r.status, 422);
+    r = await tenta('fulano@mailinator.com');
+    assert.equal(r.status, 422);
+    assert.equal(r.json.motivo, 'descartavel');
+    r = await tenta('maria@gmial.com');
+    assert.equal(r.status, 422);
+    assert.equal(r.json.sugestao, 'maria@gmail.com', 'sugere o endereço corrigido');
+    r = await tenta('pessoa@dominio-que-nao-existe-xyz.com');
+    assert.equal(r.status, 422);
+    assert.equal(r.json.motivo, 'dominio');
+
+    r = await tenta('pessoa@real.com.br');          // tem MX
+    assert.equal(r.status, 201);
+    r = await tenta('outra@so-a.com');               // sem MX, mas o domínio responde (A)
+    assert.equal(r.status, 201);
+
+    // DNS fora do ar NÃO pode impedir ninguém de se cadastrar
+    emailReal.definirResolvedor({
+      mx: async () => { const e = new Error('servfail'); e.code = 'ESERVFAIL'; throw e; },
+      a: async () => { const e = new Error('servfail'); e.code = 'ESERVFAIL'; throw e; },
+      aaaa: async () => { const e = new Error('servfail'); e.code = 'ESERVFAIL'; throw e; },
+    });
+    r = await tenta('qualquer@dominio-sem-dns.com');
+    assert.equal(r.status, 201);
+
+    // DNS "quebrado" que responde NÃO ENCONTRADO para tudo (inclusive gmail.com): nunca barrar por isso
+    const nada = async () => { const e = new Error('nx'); e.code = 'ENOTFOUND'; throw e; };
+    emailReal.definirResolvedor({ mx: nada, a: nada, aaaa: nada });
+    r = await tenta('gente@um-dominio-qualquer.com.br');
+    assert.equal(r.status, 201, 'se até o domínio de controle falha, o problema é a rede: aceita');
+    // e provedores conhecidos passam sempre, sem consultar o DNS
+    r = await tenta('alguem@gmail.com');
+    assert.equal(r.status, 201);
+  } finally {
+    process.env.VALIDAR_EMAIL_DNS = 'false';
+  }
+});
+
+test('o código de recuperação vai para o e-mail digitado por cada pessoa (nunca para uma conta fixa)', async () => {
+  for (const e of ['um@teste.com', 'dois@outro.org', 'tres@qualquer.com.br']) {
+    await criarUsuario('Pessoa Teste', e);
+    await req('POST', '/api/auth/esqueci-senha', { email: e });
+    assert.match(ultimoCodigo(e) || '', /^[A-Z2-9]{8}$/, `deveria ter enviado o código para ${e}`);
+  }
+});
+
+test('conta criada na época do código (marcada como não confirmada) entra normalmente', async () => {
+  const UsuarioModel = require('../src/models/UserModel');
+  const u = await UsuarioModel.criar({ nome: 'Conta Antiga', email: 'antiga2@teste.com', senha: 'Senha@123' });
+  await UsuarioModel.Usuario.updateOne({ _id: u._id }, { $set: { email_verificado: false } });
+  const r = await req('POST', '/api/auth/login', { email: 'antiga2@teste.com', senha: 'Senha@123' });
+  assert.equal(r.status, 200);
+});
+
+test('recuperação de senha em produção sem provedor de e-mail avisa, em vez de fingir que enviou', async () => {
+  const antes = process.env.NODE_ENV;
+  await criarUsuario('Sem Provedor', 'semprov@teste.com');
+  process.env.NODE_ENV = 'production';
+  try {
+    const r = await req('POST', '/api/auth/esqueci-senha', { email: 'semprov@teste.com' });
+    assert.equal(r.status, 503);
+  } finally {
+    process.env.NODE_ENV = antes;
+  }
 });

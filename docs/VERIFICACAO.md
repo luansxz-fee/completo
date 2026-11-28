@@ -5,7 +5,7 @@ Transparência sobre o estado real deste pacote.
 ## ✅ Verificado de verdade
 | Item | Como |
 |---|---|
-| API: cadastro → código por e-mail → verificação → login; bloqueio após 5 códigos errados; recuperação de senha de uso único; sem vazamento de código; rate limit não bloqueia `/auth/eu` | 11 testes de integração (`cd web/back && npm test`), rodados 6× seguidas sem falha |
+| API: cadastro direto (sem código, sem enviar e-mail) → login; recusa de e-mail falso (formato, descartável, erro de digitação com sugestão, domínio inexistente); **DNS fora do ar nunca barra ninguém**; recuperação de senha de uso único e sem vazamento de código; rate limit não bloqueia `/auth/eu` | 16 testes de integração (`cd web/back && npm test`), sem falhas em execuções repetidas |
 | Doses: status em qualquer grafia, estoque descontado/devolvido no servidor sem duplicar, adesão, isolamento entre usuários | idem |
 | Cuidadores: convite, aceite só pelo e-mail dono, leitura × escrita por permissão, revogação | idem |
 | Lembretes: não envia antes da hora, envia na hora, repete aos 15 min, alerta cuidador aos 30 (uma vez), nunca duplica, marca "perdida" no servidor, não sobrescreve dose registrada | idem (relógio simulado) |
@@ -22,14 +22,24 @@ Os testes rodaram contra **FerretDB** (emulador compatível com MongoDB, sem ín
 |---|---|
 | **Compilar o app Flutter e gerar o APK** | O ambiente onde trabalhei não alcança o SDK do Flutter nem o pub.dev. O código passa na checagem de sintaxe, mas **erros de tipo/API só aparecem no compilador**. Rode `flutter pub get && flutter analyze` ou o workflow *Gerar APK*; se algo acusar erro, me envie a mensagem. Versões dos pacotes (`flutter_local_notifications ^19`, `flutter_tts ^4`, `timezone ^0.10`) usam caret e podem exigir ajuste fino. |
 | Scaffold Android (Gradle/AGP 8.7.3/Gradle 8.10.2) | Reescrito seguindo o template atual do Flutter, mas **não executado**. |
-| Envio real de e-mail (Brevo) | Sem credenciais aqui. Teste conforme `GUIA-DE-DEPLOY.md` §1. |
-| Web Push ponta a ponta | Precisa de navegador real + chaves VAPID + HTTPS. |
+| Envio real de e-mail (Brevo) | Sem credenciais aqui. Use o endpoint de diagnóstico (`GUIA-DE-DEPLOY.md` §1) para confirmar que chega a qualquer endereço. Testado: o código de recuperação é enviado ao e-mail digitado por cada pessoa. |
+| Web Push ponta a ponta | Precisa de navegador real + HTTPS. As chaves agora são geradas sozinhas (testado), mas a entrega real pelo serviço de push do navegador não foi exercitada aqui. |
 | Alarmes do Android com app fechado / reinício / economia de bateria | Só em aparelho. Use *Perfil → Notificações → Agendar em 15 s*. Alguns fabricantes (Xiaomi, Samsung…) matam alarmes: libere "Sem restrições" de bateria. |
 | Push remoto no app para o **cuidador** | Exigiria Firebase (FCM), cuja conta/`google-services.json` só você pode criar. Hoje o cuidador recebe alerta por **e-mail** e **push web**; no app, ao abrir. |
 | Fuso horário de quem usa só o app | O app não envia o fuso (padrão `America/Sao_Paulo`); o site envia o do navegador. Fora do horário de Brasília, abra o site uma vez para ajustar. |
 | Transcrição Braille | Revisão por transcritor recomendada (`ACESSIBILIDADE.md`). |
 | Paletas de daltonismo | Baseadas em literatura; sem validação com pessoas daltônicas. |
 | iOS | O projeto não tem pasta `ios/`; foco em Android. |
+
+## 🎨 Correções visuais da última rodada (conferidas em Chromium, 414 px, tema escuro, user-agent de iPhone)
+* Campos **Nome do medicamento / Dosagem / Médico / CRM / Apelido** apareciam **brancos e baixos**: o CSS original só estilizava `input[type="text"]` e esses campos não declaravam `type`. Agora todos os campos têm o mesmo visual (46 px, fundo escuro) e `font-size: 16px` no celular (evita o zoom automático do Safari).
+* Indicador de etapas: rótulos curtos em uma linha, linha de progresso só pinta o que foi concluído.
+* Modal no celular vira folha inferior respeitando a área segura do iPhone.
+* Cartão de notificações redesenhado (selos de estado, guia ilustrado "Como instalar" no iPhone, banner de ativação em um toque). Sem mensagens técnicas ("veja o README").
+
+## 🔎 Checagem de e-mail no cadastro (conferida no navegador)
+`maria@gmial.com` → recusado com o botão "Usar maria@gmail.com"; `fulano@mailinator.com` → recusado (temporário); `pessoa@semarroba` → "Informe um e-mail válido."; e-mail correto → entra direto no painel. **Descoberto e corrigido nos testes:** o servidor de teste não tinha DNS e a falha era lida como "domínio inexistente", barrando até o `gmail.com`. Agora provedores conhecidos passam direto e só se confia em "não existe" se um domínio de controle resolve no mesmo momento.
+**Limite:** não há como saber se a *caixa* existe sem enviar mensagem.
 
 ## 🐞 Bugs do projeto original encontrados e corrigidos
 1. **Registrar dose nunca gravava no banco**: o site enviava `TOMADO/PERDIDO/PULADO` e a API só aceitava `tomada/perdida/pulada` (erro 422).

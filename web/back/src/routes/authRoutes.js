@@ -33,23 +33,13 @@ router.post(
   limites.cadastro,
   [
     body('nome').isString().trim().notEmpty().withMessage('Nome é obrigatório').isLength({ min: 2, max: 100 }).withMessage('Nome deve ter de 2 a 100 caracteres'),
-    emailCampo(),
+    body('email').isString().withMessage('Digite um e-mail válido.').bail().isEmail().withMessage('Digite um e-mail válido.'),
     validarSenhaForte('senha'),
     body('fusoHorario').optional({ nullable: true }).isString().isLength({ max: 64 }),
   ],
   validar,
   ctrl.registrar
 );
-
-router.post(
-  '/verificar-email',
-  limites.codigos,
-  [emailCampo(), body('codigo').trim().matches(/^\d{6}$/).withMessage('O código tem 6 dígitos')],
-  validar,
-  ctrl.verificarEmail
-);
-
-router.post('/reenviar-verificacao', limites.codigos, [emailCampo()], validar, ctrl.reenviarVerificacao);
 
 router.post(
   '/login',

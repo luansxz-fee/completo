@@ -4,7 +4,6 @@ import { useAcessibilidade } from '../context/AcessibilidadeContext';
 import LandingPage from '../pages/LandingPage';
 import LoginPage from '../pages/LoginPage';
 import RegisterPage from '../pages/RegisterPage';
-import VerifyEmailPage from '../pages/VerifyEmailPage';
 import ForgotPasswordPage from '../pages/ForgotPasswordPage';
 import ResetPasswordPage from '../pages/ResetPasswordPage';
 import Dashboard from '../pages/Dashboard';
@@ -16,10 +15,10 @@ import Layout from './Layout';
 import { registrarServiceWorker } from '../hooks/useNotificacoes';
 
 export type Page =
-  | 'landing' | 'login' | 'register' | 'verify-email' | 'forgot-password' | 'reset-password'
+  | 'landing' | 'login' | 'register' | 'forgot-password' | 'reset-password'
   | 'dashboard' | 'medications' | 'history' | 'caregivers' | 'profile';
 
-const PUBLICAS: Page[] = ['landing', 'login', 'register', 'verify-email', 'forgot-password', 'reset-password'];
+const PUBLICAS: Page[] = ['landing', 'login', 'register', 'forgot-password', 'reset-password'];
 const PRIVADAS: Page[] = ['dashboard', 'medications', 'history', 'caregivers', 'profile'];
 const TODAS = [...PUBLICAS, ...PRIVADAS];
 
@@ -27,7 +26,6 @@ export const TITULOS: Record<Page, string> = {
   landing: 'Início',
   login: 'Entrar',
   register: 'Criar conta',
-  'verify-email': 'Confirmar e-mail',
   'forgot-password': 'Recuperar senha',
   'reset-password': 'Nova senha',
   dashboard: 'Hoje',
@@ -47,7 +45,6 @@ export default function AppRouter() {
   const { anunciar } = useAcessibilidade();
   const [pagina, setPagina] = useState<Page>(lerHash);
   const [tokenRecuperacao, setTokenRecuperacao] = useState('');
-  const [emailPendente, setEmailPendente] = useState(() => sessionStorage.getItem('medsync_verif_email') || '');
   const primeira = useRef(true);
 
   useEffect(() => { void registrarServiceWorker(); }, []);
@@ -60,13 +57,17 @@ export default function AppRouter() {
 
   const navegar = useCallback((p: Page, dado?: string) => {
     if (p === 'reset-password' && dado) setTokenRecuperacao(dado);
-    if (p === 'verify-email' && dado) {
-      setEmailPendente(dado);
-      sessionStorage.setItem('medsync_verif_email', dado);
-    }
     if (window.location.hash !== `#${p}`) window.location.hash = p;
     else setPagina(p);
   }, []);
+
+  // Depois de entrar (ou cadastrar), o endereço deixa de ser #login/#register.
+  useEffect(() => {
+    if (usuario && !PRIVADAS.includes(pagina)) {
+      window.history.replaceState(null, '', '#dashboard');
+      setPagina('dashboard');
+    }
+  }, [usuario, pagina]);
 
   // Página efetiva (protege rotas privadas e evita telas públicas para quem já entrou)
   const efetiva: Page = usuario
@@ -104,7 +105,6 @@ export default function AppRouter() {
     switch (efetiva) {
       case 'login': return <LoginPage navigate={navegar} />;
       case 'register': return <RegisterPage navigate={navegar} />;
-      case 'verify-email': return <VerifyEmailPage navigate={navegar} email={emailPendente} />;
       case 'forgot-password': return <ForgotPasswordPage navigate={navegar} />;
       case 'reset-password': return <ResetPasswordPage navigate={navegar} token={tokenRecuperacao} />;
       default: return <LandingPage navigate={navegar} />;

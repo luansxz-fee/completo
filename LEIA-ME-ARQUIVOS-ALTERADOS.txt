@@ -1,0 +1,46 @@
+ARQUIVOS NOVOS:
+  + web/back/src/models/ConfiguracaoModel.js
+  + web/front/src/components/BannerNotificacoes.tsx
+  + web/front/src/components/GuiaInstalacao.tsx
+  + web/front/src/hooks/usePwa.ts
+
+ARQUIVOS ALTERADOS:
+  ~ app/lib/main.dart
+  ~ docs/GUIA-DE-DEPLOY.md
+  ~ docs/VERIFICACAO.md
+  ~ web/back/.env.example
+  ~ web/back/README.md
+  ~ web/back/package.json
+  ~ web/back/src/app.js
+  ~ web/back/src/controllers/AuthController.js
+  ~ web/back/src/controllers/NotificacaoController.js
+  ~ web/back/src/middleware/auth.js
+  ~ web/back/src/models/InscricaoPushModel.js
+  ~ web/back/src/models/LogModel.js
+  ~ web/back/src/models/MedicationModel.js
+  ~ web/back/src/models/UserModel.js
+  ~ web/back/src/routes/internoRoutes.js
+  ~ web/back/src/server.js
+  ~ web/back/src/services/emailService.js
+  ~ web/back/src/services/pushService.js
+  ~ web/back/test/api.test.js
+  ~ web/front/.env.example
+  ~ web/front/src/components/Layout.tsx
+  ~ web/front/src/components/MedModal.tsx
+  ~ web/front/src/components/NotificacoesCard.tsx
+  ~ web/front/src/context/AuthContext.tsx
+  ~ web/front/src/hooks/useNotificacoes.ts
+  ~ web/front/src/pages/CaregiversPage.tsx
+  ~ web/front/src/pages/Dashboard.tsx
+  ~ web/front/src/pages/LoginPage.tsx
+  ~ web/front/src/pages/ProfilePage.tsx
+  ~ web/front/src/pages/RegisterPage.tsx
+  ~ web/front/src/pages/ResetPasswordPage.tsx
+  ~ web/front/src/pages/VerifyEmailPage.tsx
+  ~ web/front/src/services/api.ts
+  ~ web/front/src/styles/extras.css
+
+ARQUIVOS PARA APAGAR (não existem mais):
+  - web/back/scripts/gerar-vapid.js
+
+Copie estes arquivos por cima do projeto, mantendo as pastas. Apague os listados em 'PARA APAGAR'.

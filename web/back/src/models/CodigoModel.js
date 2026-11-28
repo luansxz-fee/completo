@@ -69,27 +69,6 @@ const CodigoModel = {
     return Math.max(0, Math.ceil(cooldownSeg - decorrido));
   },
 
-  /** Verificação de e-mail: o usuário é conhecido, o código tem poucos dígitos → limita tentativas. */
-  async validarVerificacao(usuarioId, codigo) {
-    const doc = await Codigo.findOne({
-      usuario_id: usuarioId,
-      tipo: 'verificacao_email',
-      utilizado: false,
-      expira_em: { $gt: new Date() },
-    });
-    if (!doc) return { ok: false, motivo: 'expirado' };
-    if (doc.tentativas >= MAX_TENTATIVAS) return { ok: false, motivo: 'bloqueado' };
-
-    if (!iguais(doc.codigo_hash, hash(codigo))) {
-      doc.tentativas += 1;
-      await doc.save();
-      return { ok: false, motivo: 'invalido', restantes: Math.max(0, MAX_TENTATIVAS - doc.tentativas) };
-    }
-    doc.utilizado = true;
-    await doc.save();
-    return { ok: true };
-  },
-
   /** Recuperação de senha: devolve o id do usuário dono do código válido. */
   async buscarRecuperacaoValida(codigo) {
     if (!codigo) return null;

@@ -15,6 +15,7 @@ export default function RegisterPage({ navigate }: Props) {
   const [mostrar, setMostrar] = useState(false);
   const [aceite, setAceite] = useState(false);
   const [erro, setErro] = useState('');
+  const [sugestao, setSugestao] = useState('');
   const [carregando, setCarregando] = useState(false);
 
   const enviar = async (e: React.FormEvent) => {
@@ -29,14 +30,16 @@ export default function RegisterPage({ navigate }: Props) {
     setCarregando(true);
     const r = await registrar(nome, email, senha);
     setCarregando(false);
-    if (!r.ok) return setErro(r.mensagem || 'Não foi possível criar a conta.');
-    if (!r.requerVerificacao) return; // já entrou (servidor sem verificação)
-    if (r.emailEnviado === false) sessionStorage.setItem('medsync_verif_falha', '1');
-    navigate('verify-email', r.email || email);
+    if (!r.ok) {
+      setErro(r.mensagem || 'Não foi possível criar a conta.');
+      setSugestao(r.sugestao || '');
+      return;
+    }
+    // sucesso: o AuthContext já iniciou a sessão e o roteador abre o painel
   };
 
   return (
-    <AuthShell titulo="Crie sua conta" subtitulo="Enviaremos um código para confirmar o seu e-mail" navigate={navigate}>
+    <AuthShell titulo="Crie sua conta" subtitulo="Leva menos de um minuto. Não precisa confirmar e-mail." navigate={navigate}>
       <form className="auth-form" onSubmit={enviar} noValidate>
         <div className="form-group">
           <label htmlFor="reg-nome">Nome completo</label>
@@ -44,7 +47,7 @@ export default function RegisterPage({ navigate }: Props) {
         </div>
         <div className="form-group">
           <label htmlFor="reg-email">E-mail</label>
-          <input id="reg-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" placeholder="seu@email.com" />
+          <input id="reg-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setSugestao(''); }} autoComplete="email" inputMode="email" placeholder="seu@email.com" />
         </div>
         <div className="form-group">
           <label htmlFor="reg-senha">Senha</label>
@@ -66,7 +69,16 @@ export default function RegisterPage({ navigate }: Props) {
           <span>Concordo em guardar meus dados de saúde no MedSync para receber lembretes. Posso excluir tudo quando quiser em Perfil.</span>
         </label>
 
-        {erro && <div className="form-error" role="alert">{erro}</div>}
+        {erro && (
+          <div className="form-error" role="alert">
+            {erro}
+            {sugestao && (
+              <button type="button" className="link-btn" style={{ marginLeft: 8 }} onClick={() => { setEmail(sugestao); setSugestao(''); setErro(''); }}>
+                Usar {sugestao}
+              </button>
+            )}
+          </div>
+        )}
 
         <button type="submit" className={`btn btn--primary btn--block ${carregando ? 'btn--loading' : ''}`} disabled={carregando}>
           {carregando ? 'Criando conta…' : 'Criar conta'}

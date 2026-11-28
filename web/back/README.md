@@ -10,7 +10,7 @@ npm test                 # 16 testes de integração (precisa de MongoDB em 127.
 ## O que a API faz
 | Área | Rotas principais |
 |---|---|
-| Conta | `POST /api/auth/registrar` → `verificar-email` (código de 6 dígitos por e-mail) → `login`; `esqueci-senha` / `redefinir-senha`; `GET/PUT/DELETE /api/auth/eu`; `alterar-senha` |
+| Conta | `POST /api/auth/registrar` (valida se o e-mail é real e já devolve a sessão, sem código) → `login`; `esqueci-senha` / `redefinir-senha` (código por e-mail); `GET/PUT/DELETE /api/auth/eu`; `alterar-senha` |
 | Medicamentos | `GET/POST /api/medicamentos`, `PUT/DELETE /:id`, `PATCH /:id/alternar` |
 | Doses | `POST /api/registros` (aceita `tomada/TOMADO/taken…`), `GET /registros`, `/hoje`, `/adesao` |
 | Cuidadores | `/api/cuidadores/*` (convidar, aceitar, permissões, resumo do paciente). Cabeçalho `X-Paciente-Id` faz o cuidador agir sobre os dados do paciente |

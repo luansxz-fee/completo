@@ -9,12 +9,10 @@ const CHAVE_USUARIO = 'medsync_usuario'; // lida pelo MedContext
 
 export interface ResultadoAuth {
   ok: boolean;
-  /** conta existe mas o e-mail ainda não foi confirmado */
-  requerVerificacao?: boolean;
   email?: string;
   mensagem?: string;
-  /** false = a conta foi criada, mas o servidor não conseguiu enviar o e-mail */
-  emailEnviado?: boolean;
+  /** e-mail corrigido sugerido pelo servidor (ex.: gmial.com → gmail.com) */
+  sugestao?: string;
   espera?: number;
   codigoDesenvolvimento?: string;
 }
@@ -25,8 +23,6 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, senha: string) => Promise<ResultadoAuth>;
   registrar: (nome: string, email: string, senha: string) => Promise<ResultadoAuth>;
-  verificarEmail: (email: string, codigo: string) => Promise<ResultadoAuth>;
-  reenviarVerificacao: (email: string) => Promise<ResultadoAuth>;
   sair: () => void;
   atualizarUsuario: (dados: Record<string, unknown>) => Promise<void>;
   alterarSenha: (atual: string, nova: string) => Promise<void>;
@@ -57,9 +53,8 @@ function resultadoDeErro(erro: unknown): ResultadoAuth {
     return {
       ok: false,
       mensagem: erro.message,
-      requerVerificacao: !!erro.dados?.requerVerificacao,
       email: erro.dados?.email,
-      emailEnviado: erro.dados?.emailEnviado,
+      sugestao: erro.dados?.sugestao,
       espera: erro.dados?.espera,
       codigoDesenvolvimento: erro.dados?.codigoDesenvolvimento,
     };
@@ -135,37 +130,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  /** Cadastro direto: o servidor só confere se o e-mail é real e já devolve a sessão (sem código). */
   const registrar: AuthContextType['registrar'] = async (nome, email, senha) => {
     try {
       const res = await api.auth.registrar(nome.trim(), email.trim(), senha, fusoDoNavegador());
-      if (res.token) return concluirLogin(res); // servidor sem verificação de e-mail: já entra
-      return {
-        ok: true,
-        requerVerificacao: true,
-        email: res.email,
-        emailEnviado: res.emailEnviado,
-        mensagem: res.mensagem,
-        codigoDesenvolvimento: res.codigoDesenvolvimento,
-      };
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
-
-  const verificarEmail: AuthContextType['verificarEmail'] = async (email, codigo) => {
-    try {
-      const res = await api.auth.verificarEmail(email, codigo);
       if (res.token) return concluirLogin(res);
-      return { ok: true, mensagem: res.mensagem };
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
-
-  const reenviarVerificacao: AuthContextType['reenviarVerificacao'] = async (email) => {
-    try {
-      const res = await api.auth.reenviarVerificacao(email);
-      return { ok: true, espera: res.espera, mensagem: res.mensagem, codigoDesenvolvimento: res.codigoDesenvolvimento };
+      return { ok: false, mensagem: 'Não foi possível concluir o cadastro. Tente novamente.' };
     } catch (erro) {
       return resultadoDeErro(erro);
     }
@@ -213,8 +183,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         login,
         registrar,
-        verificarEmail,
-        reenviarVerificacao,
         sair,
         atualizarUsuario,
         alterarSenha,

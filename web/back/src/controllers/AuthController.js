@@ -7,6 +7,7 @@ const RegistroDoseModel = require('../models/LogModel');
 const VinculoModel = require('../models/VinculoModel');
 const InscricaoPushModel = require('../models/InscricaoPushModel');
 const email = require('../services/emailService');
+const { validarEmailReal } = require('../services/emailRealService');
 const { env } = require('../config/env');
 
 const senhaForte = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
@@ -23,25 +24,6 @@ function gerarToken(usuario) {
 const exporCodigoDev = () =>
   process.env.NODE_ENV === 'development' && process.env.EXPOR_CODIGO_DEV === 'true';
 
-/**
- * Gera e envia o código de verificação de e-mail, respeitando 60 s entre envios.
- * Devolve { enviado, espera, erro }.
- */
-async function enviarVerificacao(usuario, { ignorarEspera = false } = {}) {
-  const id = usuario._id.toString();
-  const espera = ignorarEspera ? 0 : await CodigoModel.esperaParaReenvio(id, 'verificacao_email', 60);
-  if (espera > 0) return { enviado: false, espera };
-
-  const codigo = await CodigoModel.criar(id, 'verificacao_email');
-  try {
-    await email.enviarCodigoVerificacao(usuario.email, usuario.nome, codigo);
-    return { enviado: true, espera: 60, codigoDev: exporCodigoDev() ? codigo : undefined };
-  } catch (erro) {
-    console.error('[AUTH] falha ao enviar e-mail de verificação:', erro.message);
-    return { enviado: false, espera: 0, erro: true };
-  }
-}
-
 function avatarValido(avatar) {
   if (avatar === null || avatar === '') return true;
   if (typeof avatar !== 'string') return false;
@@ -50,6 +32,10 @@ function avatarValido(avatar) {
 }
 
 const AuthController = {
+  /**
+   * Cadastro SEM código por e-mail. Só confere se o endereço é real (formato, domínio que
+   * recebe e-mail, não-descartável, sem erro de digitação) e já devolve a sessão.
+   */
   async registrar(req, res, next) {
     try {
       const { nome, email: emailBruto, senha, fusoHorario } = req.body;
@@ -58,121 +44,36 @@ const AuthController = {
         return res.status(400).json({ sucesso: false, mensagem: MSG_SENHA });
       }
 
-      let usuario = await UsuarioModel.buscarPorEmail(emailBruto);
+      const checagem = await validarEmailReal(emailBruto);
+      if (!checagem.ok) {
+        return res.status(422).json({
+          sucesso: false,
+          codigo: 'EMAIL_INVALIDO',
+          motivo: checagem.motivo,
+          mensagem: checagem.mensagem,
+          sugestao: checagem.sugestao,
+        });
+      }
 
-      if (usuario?.email_verificado) {
-        return res.status(409).json({ sucesso: false, mensagem: 'Este e-mail já está cadastrado.' });
+      let usuario = await UsuarioModel.buscarPorEmail(checagem.email);
+
+      if (usuario && usuario.email_verificado !== false) {
+        return res.status(409).json({ sucesso: false, mensagem: 'Este e-mail já está cadastrado. Tente entrar.' });
       }
 
       if (usuario) {
-        // Cadastro abandonado (e-mail nunca confirmado): permite recomeçar.
+        // Cadastro antigo que nunca chegou a entrar (exigia código): permite recomeçar.
         await UsuarioModel.redefinirSenhaNaoVerificado(usuario._id, nome, senha);
-        usuario = await UsuarioModel.buscarPorId(usuario._id);
+        usuario = await UsuarioModel.marcarEmailVerificado(usuario._id);
       } else {
-        usuario = await UsuarioModel.criar({ nome, email: emailBruto, senha, fusoHorario });
+        usuario = await UsuarioModel.criar({ nome, email: checagem.email, senha, fusoHorario });
       }
-
-      // Sem provedor de e-mail o código jamais chegaria: entra direto (nunca trava o cadastro).
-      if (!email.verificacaoObrigatoria()) {
-        const ativo = await UsuarioModel.marcarEmailVerificado(usuario._id);
-        return res.status(201).json({
-          sucesso: true,
-          verificacaoDispensada: true,
-          mensagem: 'Conta criada com sucesso!',
-          token: gerarToken(ativo),
-          usuario: UsuarioModel.formatar(ativo),
-        });
-      }
-
-      const envio = await enviarVerificacao(usuario, { ignorarEspera: true });
 
       return res.status(201).json({
         sucesso: true,
-        requerVerificacao: true,
-        email: usuario.email,
-        emailEnviado: envio.enviado,
-        mensagem: envio.enviado
-          ? 'Enviamos um código de 6 dígitos para o seu e-mail.'
-          : 'Conta criada, mas não conseguimos enviar o e-mail agora. Toque em "Reenviar código".',
-        ...(envio.codigoDev ? { codigoDesenvolvimento: envio.codigoDev } : {}),
-      });
-    } catch (erro) {
-      next(erro);
-    }
-  },
-
-  async verificarEmail(req, res, next) {
-    try {
-      const { email: emailBruto, codigo } = req.body;
-      const usuario = await UsuarioModel.buscarPorEmail(emailBruto);
-
-      if (!usuario) {
-        return res.status(400).json({ sucesso: false, mensagem: 'Código inválido ou expirado.' });
-      }
-
-      if (usuario.email_verificado) {
-        return res.status(200).json({
-          sucesso: true,
-          jaVerificado: true,
-          mensagem: 'Este e-mail já foi confirmado. Faça login.',
-        });
-      }
-
-      const r = await CodigoModel.validarVerificacao(usuario._id, String(codigo).trim());
-      if (!r.ok) {
-        if (r.motivo === 'bloqueado') {
-          return res.status(429).json({
-            sucesso: false,
-            mensagem: 'Muitas tentativas incorretas. Solicite um novo código.',
-          });
-        }
-        if (r.motivo === 'invalido') {
-          return res.status(400).json({
-            sucesso: false,
-            mensagem: `Código incorreto. Restam ${r.restantes} tentativa(s).`,
-            tentativasRestantes: r.restantes,
-          });
-        }
-        return res.status(400).json({ sucesso: false, mensagem: 'Código expirado. Solicite um novo.' });
-      }
-
-      const atualizado = await UsuarioModel.marcarEmailVerificado(usuario._id);
-      return res.json({
-        sucesso: true,
-        mensagem: 'E-mail confirmado com sucesso!',
-        token: gerarToken(atualizado),
-        usuario: UsuarioModel.formatar(atualizado),
-      });
-    } catch (erro) {
-      next(erro);
-    }
-  },
-
-  async reenviarVerificacao(req, res, next) {
-    try {
-      const usuario = await UsuarioModel.buscarPorEmail(req.body.email);
-      let espera = 60;
-      let enviado = true;
-      let codigoDev;
-
-      // Resposta sempre genérica para não revelar quais e-mails existem.
-      if (usuario && !usuario.email_verificado) {
-        const r = await enviarVerificacao(usuario);
-        espera = r.espera;
-        enviado = r.enviado || r.espera > 0;
-        codigoDev = r.codigoDev;
-        if (r.erro) {
-          return res.status(503).json({
-            sucesso: false,
-            mensagem: 'Não foi possível enviar o e-mail agora. Tente novamente em instantes.',
-          });
-        }
-      }
-      return res.json({
-        sucesso: true,
-        espera,
-        mensagem: enviado ? 'Se o e-mail estiver pendente de confirmação, enviamos um novo código.' : 'Aguarde para reenviar.',
-        ...(codigoDev ? { codigoDesenvolvimento: codigoDev } : {}),
+        mensagem: 'Conta criada com sucesso!',
+        token: gerarToken(usuario),
+        usuario: UsuarioModel.formatar(usuario),
       });
     } catch (erro) {
       next(erro);
@@ -188,34 +89,18 @@ const AuthController = {
         return res.status(401).json({ sucesso: false, mensagem: 'E-mail ou senha incorretos' });
       }
 
-      if (!usuario.email_verificado && !email.verificacaoObrigatoria()) {
-        usuario = await UsuarioModel.marcarEmailVerificado(usuario._id);
-      }
+      // Contas criadas quando ainda havia código: quem sabe a senha entra, sem etapa extra.
+      if (!usuario.email_verificado) usuario = await UsuarioModel.marcarEmailVerificado(usuario._id);
 
-      if (!usuario.email_verificado) {
-        const envio = await enviarVerificacao(usuario);
-        return res.status(403).json({
-          sucesso: false,
-          codigo: 'EMAIL_NAO_VERIFICADO',
-          requerVerificacao: true,
-          email: usuario.email,
-          emailEnviado: envio.enviado,
-          espera: envio.espera,
-          mensagem: 'Confirme o seu e-mail para entrar. Enviamos um código para a sua caixa de entrada.',
-          ...(envio.codigoDev ? { codigoDesenvolvimento: envio.codigoDev } : {}),
-        });
-      }
-
-      let atual = usuario;
       if (fusoHorario && fusoHorario !== usuario.fuso_horario) {
-        atual = (await UsuarioModel.atualizar(usuario._id, { fusoHorario })) || usuario;
+        usuario = (await UsuarioModel.atualizar(usuario._id, { fusoHorario })) || usuario;
       }
 
       return res.json({
         sucesso: true,
         mensagem: 'Login realizado com sucesso',
-        token: gerarToken(atual),
-        usuario: UsuarioModel.formatar(atual),
+        token: gerarToken(usuario),
+        usuario: UsuarioModel.formatar(usuario),
       });
     } catch (erro) {
       next(erro);
@@ -315,6 +200,14 @@ const AuthController = {
       };
 
       if (!usuario) return res.json(generica);
+
+      if (!email.emailConfigurado() && process.env.NODE_ENV === 'production') {
+        console.error('[AUTH] recuperação de senha pedida, mas nenhum provedor de e-mail está configurado (BREVO_API_KEY).');
+        return res.status(503).json({
+          sucesso: false,
+          mensagem: 'A recuperação de senha por e-mail está indisponível no momento. Fale com quem administra o MedSync.',
+        });
+      }
 
       const id = usuario._id.toString();
       const espera = await CodigoModel.esperaParaReenvio(id, 'recuperacao_senha', 60);
