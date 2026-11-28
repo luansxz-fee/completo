@@ -1,199 +1,199 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { User } from '../types';
-import { api, ApiError, CHAVE_TOKEN, EVENTO_SESSAO_INVALIDA } from '../services/api';
-import { fusoDoNavegador } from '../utils/datas';
-import { desinscreverEsteDispositivo } from '../hooks/useNotificacoes';
+  import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+  import { User } from '../types';
+  import { api, ApiError, CHAVE_TOKEN, EVENTO_SESSAO_INVALIDA } from '../services/api';
+  import { fusoDoNavegador } from '../utils/datas';
+  import { desinscreverEsteDispositivo } from '../hooks/useNotificacoes';
 
-const CHAVE_SESSAO = 'medsync_sessao';
-const CHAVE_USUARIO = 'medsync_usuario'; // lida pelo MedContext
+  const CHAVE_SESSAO = 'medsync_sessao';
+  const CHAVE_USUARIO = 'medsync_usuario'; // lida pelo MedContext
 
-export interface ResultadoAuth {
-  ok: boolean;
-  email?: string;
-  mensagem?: string;
-  /** e-mail corrigido sugerido pelo servidor (ex.: gmial.com → gmail.com) */
-  sugestao?: string;
-  espera?: number;
-  codigoDesenvolvimento?: string;
-}
-
-interface AuthContextType {
-  usuario: User | null;
-  user: User | null;
-  isLoading: boolean;
-  login: (email: string, senha: string) => Promise<ResultadoAuth>;
-  registrar: (nome: string, email: string, senha: string) => Promise<ResultadoAuth>;
-  sair: () => void;
-  atualizarUsuario: (dados: Record<string, unknown>) => Promise<void>;
-  alterarSenha: (atual: string, nova: string) => Promise<void>;
-  excluirConta: (senha: string) => Promise<void>;
-  solicitarRecuperacaoSenha: (email: string) => Promise<ResultadoAuth>;
-  redefinirSenha: (codigo: string, novaSenha: string) => Promise<ResultadoAuth>;
-}
-
-const AuthContext = createContext<AuthContextType>({} as AuthContextType);
-
-function normalizar(bruto: any): User {
-  const nome = bruto?.nome ?? bruto?.name ?? '';
-  return { ...bruto, id: String(bruto?.id ?? bruto?._id ?? ''), nome, name: nome, createdAt: bruto?.criadoEm ?? bruto?.createdAt };
-}
-
-function guardarSessao(u: User) {
-  const json = JSON.stringify(u);
-  localStorage.setItem(CHAVE_SESSAO, json);
-  localStorage.setItem(CHAVE_USUARIO, json);
-}
-
-function limparSessao() {
-  [CHAVE_TOKEN, CHAVE_SESSAO, CHAVE_USUARIO].forEach((k) => localStorage.removeItem(k));
-}
-
-function resultadoDeErro(erro: unknown): ResultadoAuth {
-  if (erro instanceof ApiError) {
-    return {
-      ok: false,
-      mensagem: erro.message,
-      email: erro.dados?.email,
-      sugestao: erro.dados?.sugestao,
-      espera: erro.dados?.espera,
-      codigoDesenvolvimento: erro.dados?.codigoDesenvolvimento,
-    };
+  export interface ResultadoAuth {
+    ok: boolean;
+    email?: string;
+    mensagem?: string;
+    /** e-mail corrigido sugerido pelo servidor (ex.: gmial.com → gmail.com) */
+    sugestao?: string;
+    espera?: number;
+    codigoDesenvolvimento?: string;
   }
-  return { ok: false, mensagem: 'Não foi possível concluir. Tente novamente.' };
-}
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [usuario, setUsuario] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  interface AuthContextType {
+    usuario: User | null;
+    user: User | null;
+    isLoading: boolean;
+    login: (email: string, senha: string) => Promise<ResultadoAuth>;
+    registrar: (nome: string, email: string, senha: string) => Promise<ResultadoAuth>;
+    sair: () => void;
+    atualizarUsuario: (dados: Record<string, unknown>) => Promise<void>;
+    alterarSenha: (atual: string, nova: string) => Promise<void>;
+    excluirConta: (senha: string) => Promise<void>;
+    solicitarRecuperacaoSenha: (email: string) => Promise<ResultadoAuth>;
+    redefinirSenha: (codigo: string, novaSenha: string) => Promise<ResultadoAuth>;
+  }
 
-  const limpar = useCallback(() => {
-    limparSessao();
-    setUsuario(null);
-  }, []);
+  const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
-  /** Sair de verdade: antes, tira este aparelho das notificações da conta. */
-  const sair = useCallback(() => {
-    const espera = new Promise<void>((r) => setTimeout(r, 1500));
-    void Promise.race([desinscreverEsteDispositivo(), espera]).finally(limpar);
-  }, [limpar]);
+  function normalizar(bruto: any): User {
+    const nome = bruto?.nome ?? bruto?.name ?? '';
+    return { ...bruto, id: String(bruto?.id ?? bruto?._id ?? ''), nome, name: nome, createdAt: bruto?.criadoEm ?? bruto?.createdAt };
+  }
 
-  // Restaura a sessão confirmando com o servidor.
-  useEffect(() => {
-    const token = localStorage.getItem(CHAVE_TOKEN);
-    if (!token) {
-      setIsLoading(false);
-      return;
+  function guardarSessao(u: User) {
+    const json = JSON.stringify(u);
+    localStorage.setItem(CHAVE_SESSAO, json);
+    localStorage.setItem(CHAVE_USUARIO, json);
+  }
+
+  function limparSessao() {
+    [CHAVE_TOKEN, CHAVE_SESSAO, CHAVE_USUARIO].forEach((k) => localStorage.removeItem(k));
+  }
+
+  function resultadoDeErro(erro: unknown): ResultadoAuth {
+    if (erro instanceof ApiError) {
+      return {
+        ok: false,
+        mensagem: erro.message,
+        email: erro.dados?.email,
+        sugestao: erro.dados?.sugestao,
+        espera: erro.dados?.espera,
+        codigoDesenvolvimento: erro.dados?.codigoDesenvolvimento,
+      };
     }
-    try {
-      const salvo = localStorage.getItem(CHAVE_SESSAO);
-      if (salvo) setUsuario(normalizar(JSON.parse(salvo)));
-    } catch {
-      /* ignora cache corrompido */
-    }
+    return { ok: false, mensagem: 'Não foi possível concluir. Tente novamente.' };
+  }
 
-    api.auth
-      .eu()
-      .then((res) => {
-        const u = normalizar(res.usuario);
-        guardarSessao(u);
-        setUsuario(u);
-        // mantém o fuso do servidor alinhado com o do aparelho (lembretes no horário certo)
-        const fuso = fusoDoNavegador();
-        if (u.fusoHorario && u.fusoHorario !== fuso) api.auth.atualizarEu({ fusoHorario: fuso }).catch(() => {});
-      })
-      .catch((erro) => {
-        if (erro instanceof ApiError && erro.status === 0) return; // offline: mantém o cache
-        limpar();
-      })
-      .finally(() => setIsLoading(false));
-  }, [limpar]);
+  export function AuthProvider({ children }: { children: React.ReactNode }) {
+    const [usuario, setUsuario] = useState<User | null>(null);
+    const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    const aoInvalidar = () => limpar(); // sessão já inválida: não há o que avisar ao servidor
-    window.addEventListener(EVENTO_SESSAO_INVALIDA, aoInvalidar);
-    return () => window.removeEventListener(EVENTO_SESSAO_INVALIDA, aoInvalidar);
-  }, [limpar]);
+    const limpar = useCallback(() => {
+      limparSessao();
+      setUsuario(null);
+    }, []);
 
-  const concluirLogin = (res: any): ResultadoAuth => {
-    const u = normalizar(res.usuario);
-    localStorage.setItem(CHAVE_TOKEN, res.token);
-    guardarSessao(u);
-    setUsuario(u);
-    return { ok: true };
-  };
+    /** Sair de verdade: antes, tira este aparelho das notificações da conta. */
+    const sair = useCallback(() => {
+      const espera = new Promise<void>((r) => setTimeout(r, 1500));
+      void Promise.race([desinscreverEsteDispositivo(), espera]).finally(limpar);
+    }, [limpar]);
 
-  const login: AuthContextType['login'] = async (email, senha) => {
-    try {
-      return concluirLogin(await api.auth.login(email.trim(), senha, fusoDoNavegador()));
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
+    // Restaura a sessão confirmando com o servidor.
+    useEffect(() => {
+      const token = localStorage.getItem(CHAVE_TOKEN);
+      if (!token) {
+        setIsLoading(false);
+        return;
+      }
+      try {
+        const salvo = localStorage.getItem(CHAVE_SESSAO);
+        if (salvo) setUsuario(normalizar(JSON.parse(salvo)));
+      } catch {
+        /* ignora cache corrompido */
+      }
 
-  /** Cadastro direto: o servidor só confere se o e-mail é real e já devolve a sessão (sem código). */
-  const registrar: AuthContextType['registrar'] = async (nome, email, senha) => {
-    try {
-      const res = await api.auth.registrar(nome.trim(), email.trim(), senha, fusoDoNavegador());
-      if (res.token) return concluirLogin(res);
-      return { ok: false, mensagem: 'Não foi possível concluir o cadastro. Tente novamente.' };
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
+      api.auth
+        .eu()
+        .then((res) => {
+          const u = normalizar(res.usuario);
+          guardarSessao(u);
+          setUsuario(u);
+          // mantém o fuso do servidor alinhado com o do aparelho (lembretes no horário certo)
+          const fuso = fusoDoNavegador();
+          if (u.fusoHorario && u.fusoHorario !== fuso) api.auth.atualizarEu({ fusoHorario: fuso }).catch(() => {});
+        })
+        .catch((erro) => {
+          if (erro instanceof ApiError && erro.status === 0) return; // offline: mantém o cache
+          limpar();
+        })
+        .finally(() => setIsLoading(false));
+    }, [limpar]);
 
-  const atualizarUsuario: AuthContextType['atualizarUsuario'] = async (dados) => {
-    const res = await api.auth.atualizarEu(dados);
-    const u = normalizar(res.usuario);
-    guardarSessao(u);
-    setUsuario(u);
-  };
+    useEffect(() => {
+      const aoInvalidar = () => limpar(); // sessão já inválida: não há o que avisar ao servidor
+      window.addEventListener(EVENTO_SESSAO_INVALIDA, aoInvalidar);
+      return () => window.removeEventListener(EVENTO_SESSAO_INVALIDA, aoInvalidar);
+    }, [limpar]);
 
-  const alterarSenha: AuthContextType['alterarSenha'] = async (atual, nova) => {
-    await api.auth.alterarSenha(atual, nova);
-  };
-
-  const excluirConta: AuthContextType['excluirConta'] = async (senha) => {
-    await api.auth.excluirConta(senha);
-    sair();
-  };
-
-  const solicitarRecuperacaoSenha: AuthContextType['solicitarRecuperacaoSenha'] = async (email) => {
-    try {
-      const res = await api.auth.esqueciSenha(email.trim());
-      return { ok: true, espera: res.espera, mensagem: res.mensagem, codigoDesenvolvimento: res.codigoDesenvolvimento };
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
-
-  const redefinirSenha: AuthContextType['redefinirSenha'] = async (codigo, novaSenha) => {
-    try {
-      await api.auth.redefinirSenha(codigo.trim().toUpperCase(), novaSenha);
+    const concluirLogin = (res: any): ResultadoAuth => {
+      const u = normalizar(res.usuario);
+      localStorage.setItem(CHAVE_TOKEN, res.token);
+      guardarSessao(u);
+      setUsuario(u);
       return { ok: true };
-    } catch (erro) {
-      return resultadoDeErro(erro);
-    }
-  };
+    };
 
-  return (
-    <AuthContext.Provider
-      value={{
-        usuario,
-        user: usuario,
-        isLoading,
-        login,
-        registrar,
-        sair,
-        atualizarUsuario,
-        alterarSenha,
-        excluirConta,
-        solicitarRecuperacaoSenha,
-        redefinirSenha,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
-}
+    const login: AuthContextType['login'] = async (email, senha) => {
+      try {
+        return concluirLogin(await api.auth.login(email.trim(), senha, fusoDoNavegador()));
+      } catch (erro) {
+        return resultadoDeErro(erro);
+      }
+    };
 
-export const useAuth = () => useContext(AuthContext);
+    /** Cadastro direto: o servidor só confere se o e-mail é real e já devolve a sessão (sem código). */
+    const registrar: AuthContextType['registrar'] = async (nome, email, senha) => {
+      try {
+        const res = await api.auth.registrar(nome.trim(), email.trim(), senha, fusoDoNavegador());
+        if (res.token) return concluirLogin(res);
+        return { ok: false, mensagem: 'Não foi possível concluir o cadastro. Tente novamente.' };
+      } catch (erro) {
+        return resultadoDeErro(erro);
+      }
+    };
+
+    const atualizarUsuario: AuthContextType['atualizarUsuario'] = async (dados) => {
+      const res = await api.auth.atualizarEu(dados);
+      const u = normalizar(res.usuario);
+      guardarSessao(u);
+      setUsuario(u);
+    };
+
+    const alterarSenha: AuthContextType['alterarSenha'] = async (atual, nova) => {
+      await api.auth.alterarSenha(atual, nova);
+    };
+
+    const excluirConta: AuthContextType['excluirConta'] = async (senha) => {
+      await api.auth.excluirConta(senha);
+      sair();
+    };
+
+    const solicitarRecuperacaoSenha: AuthContextType['solicitarRecuperacaoSenha'] = async (email) => {
+      try {
+        const res = await api.auth.esqueciSenha(email.trim());
+        return { ok: true, espera: res.espera, mensagem: res.mensagem, codigoDesenvolvimento: res.codigoDesenvolvimento };
+      } catch (erro) {
+        return resultadoDeErro(erro);
+      }
+    };
+
+    const redefinirSenha: AuthContextType['redefinirSenha'] = async (codigo, novaSenha) => {
+      try {
+        await api.auth.redefinirSenha(codigo.trim().toUpperCase(), novaSenha);
+        return { ok: true };
+      } catch (erro) {
+        return resultadoDeErro(erro);
+      }
+    };
+
+    return (
+      <AuthContext.Provider
+        value={{
+          usuario,
+          user: usuario,
+          isLoading,
+          login,
+          registrar,
+          sair,
+          atualizarUsuario,
+          alterarSenha,
+          excluirConta,
+          solicitarRecuperacaoSenha,
+          redefinirSenha,
+        }}
+      >
+        {children}
+      </AuthContext.Provider>
+    );
+  }
+
+  export const useAuth = () => useContext(AuthContext);
