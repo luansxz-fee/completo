@@ -12,6 +12,7 @@ export interface User {
   email: string;
   avatar?: string | null;
   emailVerificado?: boolean;
+  temChaveRecuperacao?: boolean;
   fusoHorario?: string;
   notificacoes?: PreferenciasNotificacao;
   acessibilidade?: unknown;
@@ -71,12 +72,14 @@ export interface Vinculo {
   id: string;
   pacienteId: string;
   cuidadorId: string | null;
-  cuidadorEmail: string;
   apelido: string | null;
   status: 'pendente' | 'ativo' | 'recusado' | 'revogado';
   permissao: Permissao;
   criadoEm?: string;
   aceitoEm?: string | null;
+  /** só em convites pendentes */
+  codigo?: string;
+  expiraEm?: string;
   paciente?: { id: string; nome: string; avatar?: string | null };
   cuidador?: { id: string; nome: string; avatar?: string | null };
 }

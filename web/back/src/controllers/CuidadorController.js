@@ -2,7 +2,6 @@ const UsuarioModel = require('../models/UserModel');
 const VinculoModel = require('../models/VinculoModel');
 const MedicamentoModel = require('../models/MedicationModel');
 const RegistroDoseModel = require('../models/LogModel');
-const email = require('../services/emailService');
 
 async function nomesPorId(ids) {
   const unicos = [...new Set(ids.filter(Boolean).map(String))];
@@ -12,8 +11,10 @@ async function nomesPorId(ids) {
   return mapa;
 }
 
+const primeiroNome = (n) => String(n || '').trim().split(/\s+/)[0] || 'Alguém';
+
 const CuidadorController = {
-  /** Pessoas que ajudam EU (sou o paciente). */
+  /** Pessoas que ajudam EU (sou o paciente) + convites ainda não aceitos. */
   async meusCuidadores(req, res, next) {
     try {
       const vinculos = await VinculoModel.listarDoPaciente(req.usuarioId);
@@ -27,41 +28,56 @@ const CuidadorController = {
     }
   },
 
-  async convidar(req, res, next) {
+  /** Gera um convite (código + link). Nada é enviado: o paciente compartilha como preferir. */
+  async criarConvite(req, res, next) {
     try {
-      const emailConvidado = String(req.body.email).toLowerCase().trim();
-      if (emailConvidado === req.usuario.email) {
-        return res.status(400).json({ sucesso: false, mensagem: 'Você não pode convidar a si mesmo.' });
+      const r = await VinculoModel.criarConvite(req.usuarioId, req.body.permissao || 'visualizar', req.body.apelido);
+      if (r.limite) {
+        return res.status(409).json({ sucesso: false, mensagem: 'Você já tem muitos convites aguardando. Cancele algum antes de criar outro.' });
       }
-
-      const { vinculo, jaExistia } = await VinculoModel.convidar(
-        req.usuarioId,
-        emailConvidado,
-        req.body.permissao || 'visualizar',
-        req.body.apelido
-      );
-      if (jaExistia) {
-        return res.status(409).json({
-          sucesso: false,
-          mensagem: vinculo.status === 'ativo' ? 'Esta pessoa já é sua cuidadora.' : 'Já existe um convite pendente para este e-mail.',
-        });
-      }
-
-      let emailEnviado = true;
-      try {
-        await email.enviarConviteCuidador(emailConvidado, { paciente: req.usuario.nome, permissao: vinculo.permissao });
-      } catch (erro) {
-        emailEnviado = false;
-        console.error('[CUIDADORES] falha ao enviar convite:', erro.message);
-      }
-
       return res.status(201).json({
         sucesso: true,
-        mensagem: emailEnviado
-          ? 'Convite enviado por e-mail.'
-          : 'Convite criado, mas o e-mail não pôde ser enviado. Avise a pessoa para abrir o MedSync.',
-        emailEnviado,
-        dados: VinculoModel.formatar(vinculo),
+        mensagem: 'Convite criado. Compartilhe o código ou o link com quem vai ajudar você.',
+        dados: VinculoModel.formatar(r.vinculo),
+      });
+    } catch (erro) {
+      next(erro);
+    }
+  },
+
+  /** Pública: quem recebeu o link vê quem o convidou ANTES de entrar na conta. */
+  async previaConvite(req, res, next) {
+    try {
+      const convite = await VinculoModel.buscarConviteValido(req.params.codigo);
+      if (!convite) {
+        return res.status(404).json({ sucesso: false, mensagem: 'Este convite não existe, já foi usado ou expirou. Peça um novo.' });
+      }
+      const paciente = await UsuarioModel.buscarPorId(convite.paciente_id);
+      return res.json({
+        sucesso: true,
+        dados: { pacienteNome: primeiroNome(paciente?.nome), permissao: convite.permissao, expiraEm: convite.expira_em },
+      });
+    } catch (erro) {
+      next(erro);
+    }
+  },
+
+  /** O convidado, já logado na PRÓPRIA conta, entra com o código. */
+  async entrar(req, res, next) {
+    try {
+      const convite = await VinculoModel.buscarConviteValido(req.body.codigo);
+      if (!convite) {
+        return res.status(404).json({ sucesso: false, mensagem: 'Código inválido, já usado ou expirado. Peça um novo a quem convidou você.' });
+      }
+      if (convite.paciente_id.toString() === req.usuarioId) {
+        return res.status(400).json({ sucesso: false, mensagem: 'Este convite é seu. Compartilhe com a pessoa que vai ajudar você.' });
+      }
+      const r = await VinculoModel.aceitarConvite(convite, req.usuarioId);
+      const paciente = await UsuarioModel.buscarPorId(r.vinculo.paciente_id);
+      return res.json({
+        sucesso: true,
+        mensagem: r.jaAtivo ? 'Você já acompanha esta pessoa.' : `Pronto! Você já pode acompanhar ${primeiroNome(paciente?.nome)}.`,
+        dados: VinculoModel.formatar(r.vinculo, { paciente: paciente ? UsuarioModel.formatarPublico(paciente) : undefined }),
       });
     } catch (erro) {
       next(erro);
@@ -83,59 +99,20 @@ const CuidadorController = {
     }
   },
 
-  /** O paciente remove o cuidador OU o cuidador deixa de ajudar. */
+  /** O paciente cancela o convite/remove o cuidador OU o cuidador deixa de ajudar. */
   async revogar(req, res, next) {
     try {
       const vinculo = await VinculoModel.buscarPorId(req.params.id);
       const souPaciente = vinculo && vinculo.paciente_id.toString() === req.usuarioId;
-      const souCuidador =
-        vinculo && (vinculo.cuidador_id?.toString() === req.usuarioId || vinculo.cuidador_email === req.usuario.email);
+      const souCuidador = vinculo && vinculo.cuidador_id?.toString() === req.usuarioId;
       if (!vinculo || (!souPaciente && !souCuidador)) {
         return res.status(404).json({ sucesso: false, mensagem: 'Vínculo não encontrado' });
       }
       vinculo.status = 'revogado';
+      vinculo.codigo = undefined;
+      vinculo.expira_em = null;
       await vinculo.save();
       return res.json({ sucesso: true, mensagem: 'Vínculo encerrado.' });
-    } catch (erro) {
-      next(erro);
-    }
-  },
-
-  /** Convites que EU recebi (sou o possível cuidador). */
-  async convitesRecebidos(req, res, next) {
-    try {
-      const convites = await VinculoModel.convitesParaEmail(req.usuario.email);
-      const nomes = await nomesPorId(convites.map((v) => v.paciente_id));
-      return res.json({
-        sucesso: true,
-        dados: convites.map((v) => VinculoModel.formatar(v, { paciente: nomes[v.paciente_id.toString()] })),
-      });
-    } catch (erro) {
-      next(erro);
-    }
-  },
-
-  async responderConvite(req, res, next) {
-    try {
-      const aceitar = req.path.endsWith('/aceitar');
-      const vinculo = await VinculoModel.buscarPorId(req.params.id);
-      // Só o dono do e-mail convidado (já verificado pelo middleware) pode responder.
-      if (!vinculo || vinculo.cuidador_email !== req.usuario.email || vinculo.status !== 'pendente') {
-        return res.status(404).json({ sucesso: false, mensagem: 'Convite não encontrado' });
-      }
-      if (aceitar) {
-        vinculo.status = 'ativo';
-        vinculo.cuidador_id = req.usuarioId;
-        vinculo.aceito_em = new Date();
-      } else {
-        vinculo.status = 'recusado';
-      }
-      await vinculo.save();
-      return res.json({
-        sucesso: true,
-        mensagem: aceitar ? 'Convite aceito. Você já pode acompanhar este paciente.' : 'Convite recusado.',
-        dados: VinculoModel.formatar(vinculo),
-      });
     } catch (erro) {
       next(erro);
     }

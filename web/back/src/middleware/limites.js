@@ -38,6 +38,13 @@ module.exports = {
     mensagem: 'Muitos cadastros deste endereço. Tente novamente mais tarde.',
     chave: porIp,
   }),
+  // convites de cuidador: gerar, consultar e usar códigos
+  convites: criarLimitador({
+    janelaMin: 15,
+    max: 40,
+    mensagem: 'Muitas tentativas com códigos de convite. Aguarde alguns minutos.',
+    chave: porIp,
+  }),
   codigos: criarLimitador({
     janelaMin: 15,
     max: 10,

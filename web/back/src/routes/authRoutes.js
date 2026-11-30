@@ -59,6 +59,14 @@ router.post(
   ctrl.redefinirSenha
 );
 
+router.post(
+  '/redefinir-com-chave',
+  limites.codigos,
+  [emailCampo(), body('chave').isString().trim().isLength({ min: 8, max: 40 }).withMessage('Digite a chave de recuperação'), validarSenhaForte('novaSenha')],
+  validar,
+  ctrl.redefinirComChave
+);
+
 // Rotas autenticadas (sem limitador severo: o front chama /eu a cada carregamento)
 router.get('/eu', autenticar, ctrl.meusDados);
 
@@ -73,6 +81,15 @@ router.put(
   ],
   validar,
   ctrl.atualizarMeusDados
+);
+
+router.post(
+  '/chave-recuperacao',
+  autenticar,
+  limites.codigos,
+  [body('senha').isString().notEmpty().withMessage('Informe a sua senha')],
+  validar,
+  ctrl.gerarChaveRecuperacao
 );
 
 router.post(

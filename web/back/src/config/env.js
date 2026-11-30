@@ -17,10 +17,14 @@ const env = {
   jwtSecret: process.env.JWT_SECRET,
   jwtExpira: process.env.JWT_EXPIRES_IN || '7d',
   bcryptRounds: inteiro('BCRYPT_ROUNDS', 12),
-  frontendUrls: (process.env.FRONTEND_URL || 'https://certo-fb4t.onrender.com')
+  // Endereço do SITE (Vercel), não do servidor (Render). Vários, separados por vírgula.
+  frontendUrls: (process.env.FRONTEND_URL || 'http://localhost:5173')
     .split(',')
     .map((s) => s.trim().replace(/\/$/, ''))
     .filter(Boolean),
+  // CORS: além de FRONTEND_URL aceita qualquer https://*.vercel.app (a autenticação é por token,
+  // não por cookie, então isso não abre brecha de CSRF). Desligue com CORS_VERCEL=false.
+  corsVercel: process.env.CORS_VERCEL !== 'false',
 
   // Lembretes
   schedulerAtivo: process.env.SCHEDULER_ATIVO !== 'false',
@@ -44,4 +48,16 @@ function validar() {
   return problemas;
 }
 
-module.exports = { env, validar };
+/** Avisos (não impedem o servidor de subir). */
+function avisos() {
+  const lista = [];
+  if (producao && !process.env.FRONTEND_URL) {
+    lista.push('FRONTEND_URL não definida: use o endereço do SITE na Vercel (ex.: https://seu-site.vercel.app).');
+  }
+  if (producao && /onrender\.com/i.test(process.env.FRONTEND_URL || '')) {
+    lista.push('FRONTEND_URL aponta para onrender.com (o servidor). Ela deve ser o endereço do SITE (Vercel).');
+  }
+  return lista;
+}
+
+module.exports = { env, validar, avisos };

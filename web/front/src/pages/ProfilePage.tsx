@@ -17,7 +17,7 @@ const NOMES_LEITOR = ['Desligado', 'Nível 1 · Leitor de tela', 'Nível 2 · + 
 const NOMES_DALT: Record<string, string> = { nenhum: 'Desligado', protanopia: 'Protanopia', deuteranopia: 'Deuteranopia', tritanopia: 'Tritanopia', acromatopsia: 'Acromatopsia' };
 
 export default function ProfilePage({ navigate }: Props) {
-  const { usuario, sair, atualizarUsuario, alterarSenha, excluirConta } = useAuth();
+  const { usuario, sair, atualizarUsuario, alterarSenha, excluirConta, gerarChaveRecuperacao } = useAuth();
   const { medications, logs, adherence, getAdherenceRate } = useMed();
   const { theme, toggleTheme } = useTheme();
   const { prefs, abrirPainel, avisar } = useAcessibilidade();
@@ -26,6 +26,8 @@ export default function ProfilePage({ navigate }: Props) {
   const [nome, setNome] = useState(usuario?.nome || '');
   const [modalSenha, setModalSenha] = useState(false);
   const [modalExcluir, setModalExcluir] = useState(false);
+  const [modalChave, setModalChave] = useState(false);
+  const [novaChave, setNovaChave] = useState('');
   const [atual, setAtual] = useState('');
   const [nova, setNova] = useState('');
   const [erro, setErro] = useState('');
@@ -55,6 +57,17 @@ export default function ProfilePage({ navigate }: Props) {
       avisar('Senha alterada com sucesso.', 'sucesso');
     } catch (e: any) {
       setErro(e?.message || 'Não foi possível alterar a senha.');
+    } finally { setOcupado(false); }
+  };
+
+  const gerarChave = async () => {
+    setErro('');
+    setOcupado(true);
+    try {
+      setNovaChave(await gerarChaveRecuperacao(atual));
+      setAtual('');
+    } catch (e: any) {
+      setErro(e?.message || 'Não foi possível gerar a chave.');
     } finally { setOcupado(false); }
   };
 
@@ -146,6 +159,10 @@ export default function ProfilePage({ navigate }: Props) {
               <div className="profile-item__left"><span className="profile-item__icon" aria-hidden="true">🔑</span><div><strong>Senha</strong><p>Altere quando quiser</p></div></div>
               <button type="button" className="btn btn--outline btn--sm" onClick={() => { setErro(''); setModalSenha(true); }}>Alterar</button>
             </div>
+            <div className="profile-item">
+              <div className="profile-item__left"><span className="profile-item__icon" aria-hidden="true">🔑</span><div><strong>Chave de recuperação</strong><p>{usuario?.temChaveRecuperacao ? 'Recupera a senha mesmo sem e-mail. Gere outra se perdeu.' : 'Você ainda não tem uma. Gere agora para nunca ficar sem acesso.'}</p></div></div>
+              <button type="button" className="btn btn--outline btn--sm" onClick={() => { setErro(''); setAtual(''); setNovaChave(''); setModalChave(true); }}>{usuario?.temChaveRecuperacao ? 'Gerar nova' : 'Gerar'}</button>
+            </div>
           </div>
         </section>
 
@@ -184,6 +201,27 @@ export default function ProfilePage({ navigate }: Props) {
           <div className="form-group"><label htmlFor="sn-atual">Senha atual</label><input id="sn-atual" type="password" autoComplete="current-password" value={atual} onChange={(e) => setAtual(e.target.value)} /></div>
           <div className="form-group"><label htmlFor="sn-nova">Nova senha</label><input id="sn-nova" type="password" autoComplete="new-password" value={nova} onChange={(e) => setNova(e.target.value)} aria-describedby="sn-regras" /><ForcaSenha senha={nova} id="sn-regras" /></div>
           {erro && <div className="form-error" role="alert">{erro}</div>}
+        </Modal>
+      )}
+
+      {modalChave && (
+        <Modal titulo={novaChave ? 'Sua nova chave' : 'Gerar chave de recuperação'} tamanho="sm" onClose={() => { setModalChave(false); setNovaChave(''); }}
+          rodape={novaChave
+            ? <button type="button" className="btn btn--primary" onClick={() => { setModalChave(false); setNovaChave(''); }}>Já guardei</button>
+            : <><button type="button" className="btn btn--ghost" onClick={() => setModalChave(false)}>Cancelar</button><button type="button" className="btn btn--primary" disabled={ocupado || !atual} onClick={() => void gerarChave()}>{ocupado ? 'Gerando…' : 'Gerar chave'}</button></>}>
+          {novaChave ? (
+            <>
+              <div className="chave-recuperacao">{novaChave}</div>
+              <p className="form-hint" style={{ marginTop: 12 }}>Guarde agora: ela não será mostrada de novo. A chave anterior deixou de valer.</p>
+              <button type="button" className="btn btn--outline btn--sm" style={{ marginTop: 8 }} onClick={() => void navigator.clipboard?.writeText(novaChave).then(() => avisar('Chave copiada.', 'sucesso'))}>📋 Copiar</button>
+            </>
+          ) : (
+            <>
+              <p>Uma chave nova substitui a anterior. Ela permite trocar a sua senha <strong>sem precisar de e-mail</strong>.</p>
+              <div className="form-group"><label htmlFor="ch-senha">Digite a sua senha para confirmar</label><input id="ch-senha" type="password" autoComplete="current-password" value={atual} onChange={(e) => setAtual(e.target.value)} /></div>
+              {erro && <div className="form-error" role="alert">{erro}</div>}
+            </>
+          )}
         </Modal>
       )}
 

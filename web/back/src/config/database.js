@@ -16,6 +16,9 @@ async function conectarBanco() {
     )
   );
 
+  // O convite de cuidador deixou de usar e-mail: remove o índice único antigo (paciente + e-mail).
+  await require('../models/VinculoModel').removerIndiceAntigo();
+
   // Remove doses duplicadas antigas e cria o índice único.
   try {
     const RegistroDoseModel = require('../models/LogModel');

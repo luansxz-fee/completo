@@ -1,39 +1,103 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { useAcessibilidade } from '../context/AcessibilidadeContext';
 import { usePaciente } from '../context/PacienteContext';
 import { Page } from '../components/AppRouter';
 import Modal from '../components/Modal';
 import { Permissao, ResumoPaciente, Vinculo } from '../types';
+import { formatarCodigo, lerConvite, limparConvite, mensagemConvite, montarLink, normalizarCodigo } from '../utils/convite';
 
 interface Props { navigate: (p: Page) => void }
 
-const ROTULO_PERMISSAO: Record<Permissao, string> = {
-  visualizar: 'Só acompanhar',
-  gerenciar: 'Acompanhar e ajudar',
-};
+const PERMISSOES: { valor: Permissao; icone: string; titulo: string; texto: string }[] = [
+  { valor: 'visualizar', icone: '👀', titulo: 'Só acompanhar', texto: 'Vê os remédios, as doses e a adesão e recebe aviso quando você atrasar.' },
+  { valor: 'gerenciar', icone: '🤝', titulo: 'Acompanhar e ajudar', texto: 'Além de acompanhar, pode registrar doses e editar os medicamentos por você.' },
+];
+const ROTULO: Record<Permissao, string> = { visualizar: 'Só acompanha', gerenciar: 'Acompanha e ajuda' };
 
+const diasRestantes = (iso?: string) => (iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000)) : 0);
+const inicial = (n?: string) => (n || '?').trim().charAt(0).toUpperCase();
+
+async function copiar(texto: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    try {
+      const t = document.createElement('textarea');
+      t.value = texto; t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(t);
+      return ok;
+    } catch { return false; }
+  }
+}
+
+/* ---------------------------------------------------------------- Convite (código + link) */
+function ConviteCartao({ v, meuNome, destaque, onCancelar }: { v: Vinculo; meuNome: string; destaque?: boolean; onCancelar: (v: Vinculo) => void }) {
+  const { avisar } = useAcessibilidade();
+  const codigo = v.codigo || '';
+  const texto = mensagemConvite(codigo, meuNome.split(' ')[0]);
+  const podeCompartilhar = typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function';
+
+  const aoCopiar = async (conteudo: string, aviso: string) => {
+    const ok = await copiar(conteudo);
+    avisar(ok ? aviso : 'Não foi possível copiar. Selecione e copie manualmente.', ok ? 'sucesso' : 'erro');
+  };
+  const compartilhar = async () => {
+    try { await (navigator as any).share({ title: 'Convite MedSync', text: texto }); } catch { /* cancelado */ }
+  };
+
+  return (
+    <article className={`convite ${destaque ? 'convite--destaque' : ''}`} aria-label={`Convite ${v.apelido || ''} código ${codigo.split('').join(' ')}`}>
+      <header className="convite__topo">
+        <span className="convite__selo">{destaque ? '✨ Convite criado' : '⏳ Aguardando aceitar'}</span>
+        <span className="convite__validade">vale por mais {diasRestantes(v.expiraEm)} dia(s) · {ROTULO[v.permissao]}</span>
+      </header>
+      {v.apelido && <p className="convite__para">Para: <strong>{v.apelido}</strong></p>}
+
+      <div className="convite__codigo" aria-hidden="true">{formatarCodigo(codigo)}</div>
+      <p className="convite__dica">Envie o código ou o link. A pessoa entra com a conta dela e aceita. Nada é enviado por e-mail.</p>
+
+      <div className="convite__acoes">
+        {podeCompartilhar && <button type="button" className="btn btn--primary btn--sm" onClick={() => void compartilhar()}><span aria-hidden="true">📤</span> Compartilhar</button>}
+        <a className="btn btn--success btn--sm" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noopener noreferrer"><span aria-hidden="true">💬</span> WhatsApp</a>
+        <button type="button" className="btn btn--outline btn--sm" onClick={() => void aoCopiar(montarLink(codigo), 'Link copiado!')}><span aria-hidden="true">🔗</span> Copiar link</button>
+        <button type="button" className="btn btn--outline btn--sm" onClick={() => void aoCopiar(formatarCodigo(codigo), 'Código copiado!')}><span aria-hidden="true">📋</span> Copiar código</button>
+        <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => onCancelar(v)}>Cancelar convite</button>
+      </div>
+    </article>
+  );
+}
+
+/* ---------------------------------------------------------------- Página */
 export default function CaregiversPage({ navigate }: Props) {
   const { avisar } = useAcessibilidade();
+  const { usuario } = useAuth();
   const { focar } = usePaciente();
-  const [aba, setAba] = useState<'ajudam' | 'ajudo'>('ajudam');
+  const [aba, setAba] = useState<'ajudam' | 'ajudo'>(() => (lerConvite() ? 'ajudo' : 'ajudam'));
   const [meus, setMeus] = useState<Vinculo[]>([]);
-  const [convites, setConvites] = useState<Vinculo[]>([]);
   const [pacientes, setPacientes] = useState<Vinculo[]>([]);
   const [resumos, setResumos] = useState<Record<string, ResumoPaciente>>({});
   const [carregando, setCarregando] = useState(true);
 
-  const [email, setEmail] = useState('');
   const [permissao, setPermissao] = useState<Permissao>('visualizar');
   const [apelido, setApelido] = useState('');
-  const [enviando, setEnviando] = useState(false);
+  const [criando, setCriando] = useState(false);
+  const [recemCriado, setRecemCriado] = useState<string | null>(null);
+
+  const [codigoDigitado, setCodigoDigitado] = useState(lerConvite());
+  const [previa, setPrevia] = useState<{ pacienteNome: string; permissao: string } | null>(null);
+  const [erroCodigo, setErroCodigo] = useState('');
+  const [entrando, setEntrando] = useState(false);
   const [remover, setRemover] = useState<{ v: Vinculo; deixar: boolean } | null>(null);
 
   const carregar = useCallback(async () => {
     try {
-      const [m, c, p] = await Promise.all([api.cuidadores.meus(), api.cuidadores.convites(), api.cuidadores.pacientes()]);
+      const [m, p] = await Promise.all([api.cuidadores.meus(), api.cuidadores.pacientes()]);
       setMeus(m.dados);
-      setConvites(c.dados);
       setPacientes(p.dados);
       const r = await Promise.all(p.dados.map((v: Vinculo) => api.cuidadores.resumo(v.pacienteId).then((x) => x.dados).catch(() => null)));
       const mapa: Record<string, ResumoPaciente> = {};
@@ -47,28 +111,61 @@ export default function CaregiversPage({ navigate }: Props) {
   }, [avisar]);
 
   useEffect(() => { void carregar(); }, [carregar]);
-  useEffect(() => { if (convites.length > 0) setAba('ajudo'); }, [convites.length]);
 
-  const convidar = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^\S+@\S+\.\S+$/.test(email)) return avisar('Digite um e-mail válido.', 'erro');
-    setEnviando(true);
+  // Código que veio de um link (ou digitado): mostra quem convidou antes de aceitar.
+  useEffect(() => {
+    const c = normalizarCodigo(codigoDigitado);
+    setPrevia(null);
+    setErroCodigo('');
+    if (c.length !== 8) return;
+    let vivo = true;
+    api.cuidadores.previaConvite(c)
+      .then((r) => { if (vivo) setPrevia(r.dados); })
+      .catch((e) => { if (vivo) setErroCodigo(e?.message || 'Convite inválido.'); });
+    return () => { vivo = false; };
+  }, [codigoDigitado]);
+
+  const convites = useMemo(() => meus.filter((v) => v.status === 'pendente'), [meus]);
+  const ativos = useMemo(() => meus.filter((v) => v.status === 'ativo'), [meus]);
+
+  const gerarConvite = async () => {
+    setCriando(true);
     try {
-      const r = await api.cuidadores.convidar(email.trim(), permissao, apelido.trim() || undefined);
-      avisar(r.mensagem || 'Convite enviado.', r.emailEnviado ? 'sucesso' : 'info');
-      setEmail(''); setApelido('');
+      const r = await api.cuidadores.criarConvite(permissao, apelido.trim() || undefined);
+      setRecemCriado(r.dados.id);
+      setApelido('');
+      avisar('Convite criado! Agora é só compartilhar.', 'sucesso');
       await carregar();
-    } catch (err: any) {
-      avisar(err?.message || 'Não foi possível convidar.', 'erro');
-    } finally { setEnviando(false); }
+    } catch (e: any) {
+      avisar(e?.message || 'Não foi possível criar o convite.', 'erro');
+    } finally { setCriando(false); }
   };
 
-  const responder = async (v: Vinculo, aceitar: boolean) => {
+  const aceitar = async () => {
+    setEntrando(true);
+    setErroCodigo('');
     try {
-      await (aceitar ? api.cuidadores.aceitar(v.id) : api.cuidadores.recusar(v.id));
-      avisar(aceitar ? 'Convite aceito.' : 'Convite recusado.', 'sucesso');
+      const r = await api.cuidadores.entrar(normalizarCodigo(codigoDigitado));
+      limparConvite();
+      setCodigoDigitado('');
+      avisar(r.mensagem || 'Convite aceito!', 'sucesso');
       await carregar();
-    } catch (err: any) { avisar(err?.message || 'Não foi possível responder.', 'erro'); }
+    } catch (e: any) {
+      setErroCodigo(e?.message || 'Não foi possível entrar com este código.');
+    } finally { setEntrando(false); }
+  };
+
+  const descartarConvite = () => { limparConvite(); setCodigoDigitado(''); };
+
+  const confirmarRemocao = async () => {
+    if (!remover) return;
+    try {
+      await api.cuidadores.revogar(remover.v.id);
+      avisar(remover.deixar ? 'Você deixou de acompanhar esta pessoa.' : remover.v.status === 'pendente' ? 'Convite cancelado.' : 'Cuidador removido.', 'sucesso');
+      if (remover.v.id === recemCriado) setRecemCriado(null);
+      await carregar();
+    } catch (e: any) { avisar(e?.message || 'Não foi possível remover.', 'erro'); }
+    setRemover(null);
   };
 
   const mudarPermissao = async (v: Vinculo, nova: Permissao) => {
@@ -76,17 +173,7 @@ export default function CaregiversPage({ navigate }: Props) {
       await api.cuidadores.atualizar(v.id, { permissao: nova });
       avisar('Permissão atualizada.', 'sucesso');
       await carregar();
-    } catch (err: any) { avisar(err?.message || 'Não foi possível atualizar.', 'erro'); }
-  };
-
-  const confirmarRemocao = async () => {
-    if (!remover) return;
-    try {
-      await api.cuidadores.revogar(remover.v.id);
-      avisar(remover.deixar ? 'Você deixou de acompanhar este paciente.' : 'Cuidador removido.', 'sucesso');
-      await carregar();
-    } catch (err: any) { avisar(err?.message || 'Não foi possível remover.', 'erro'); }
-    setRemover(null);
+    } catch (e: any) { avisar(e?.message || 'Não foi possível atualizar.', 'erro'); }
   };
 
   const abrirPainel = (v: Vinculo) => {
@@ -95,76 +182,89 @@ export default function CaregiversPage({ navigate }: Props) {
     navigate('dashboard');
   };
 
+  const tabela = (
+    <div className="cuid-abas" role="tablist" aria-label="Cuidadores">
+      <button type="button" role="tab" id="aba-ajudam" aria-selected={aba === 'ajudam'} aria-controls="painel-ajudam" className={`cuid-aba ${aba === 'ajudam' ? 'cuid-aba--ativa' : ''}`} onClick={() => setAba('ajudam')}>
+        <span aria-hidden="true">🛟</span> Quem me ajuda <span className="cuid-aba__n">{ativos.length}</span>
+      </button>
+      <button type="button" role="tab" id="aba-ajudo" aria-selected={aba === 'ajudo'} aria-controls="painel-ajudo" className={`cuid-aba ${aba === 'ajudo' ? 'cuid-aba--ativa' : ''}`} onClick={() => setAba('ajudo')}>
+        <span aria-hidden="true">💙</span> Quem eu ajudo <span className="cuid-aba__n">{pacientes.length}</span>
+        {lerConvite() && <span className="cuid-aba__ponto" aria-label="Há um convite esperando você" />}
+      </button>
+    </div>
+  );
+
   return (
     <div className="caregivers-page">
-      <div className="page-header">
+      <div className="cuid-hero">
+        <div className="cuid-hero__icone" aria-hidden="true">🤝</div>
         <div>
-          <h2 className="page-header__titulo">Cuidadores</h2>
-          <p className="text-muted">Quem ajuda você a não esquecer — e quem você ajuda.</p>
+          <h2 className="cuid-hero__titulo">Cuidadores</h2>
+          <p className="cuid-hero__texto">Alguém de confiança acompanha seus remédios e é avisado se uma dose atrasar. Ou você ajuda quem precisa.</p>
         </div>
       </div>
 
-      <div className="filter-tabs" role="tablist" aria-label="Cuidadores">
-        <button type="button" role="tab" id="aba-ajudam" aria-selected={aba === 'ajudam'} aria-controls="painel-ajudam" className={`tab-btn ${aba === 'ajudam' ? 'tab-btn--active' : ''}`} onClick={() => setAba('ajudam')}>
-          Quem me ajuda ({meus.length})
-        </button>
-        <button type="button" role="tab" id="aba-ajudo" aria-selected={aba === 'ajudo'} aria-controls="painel-ajudo" className={`tab-btn ${aba === 'ajudo' ? 'tab-btn--active' : ''}`} onClick={() => setAba('ajudo')}>
-          Quem eu ajudo ({pacientes.length}){convites.length > 0 && <span className="badge badge--danger" style={{ marginLeft: 6 }}>{convites.length} convite{convites.length > 1 ? 's' : ''}</span>}
-        </button>
-      </div>
-
+      {tabela}
       {carregando && <p className="text-muted" role="status">Carregando…</p>}
 
       {aba === 'ajudam' && (
         <div id="painel-ajudam" role="tabpanel" aria-labelledby="aba-ajudam" className="cuid-coluna">
-          <section className="card" aria-labelledby="h-convidar">
-            <h3 id="h-convidar" className="card-section-title">Convidar um cuidador</h3>
-            <p className="form-hint">A pessoa recebe um e-mail e precisa ter (ou criar) uma conta MedSync com este mesmo e-mail. Ela recebe um alerta quando você atrasar uma dose.</p>
-            <form onSubmit={convidar} className="cuid-form" noValidate>
-              <div className="form-group">
-                <label htmlFor="cuid-email">E-mail do cuidador</label>
-                <input id="cuid-email" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="filha@email.com" autoComplete="off" />
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label htmlFor="cuid-apelido">Como você a chama (opcional)</label>
-                  <input id="cuid-apelido" type="text" value={apelido} onChange={(e) => setApelido(e.target.value)} placeholder="Minha filha Ana" maxLength={60} />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="cuid-perm">O que ela pode fazer</label>
-                  <select id="cuid-perm" value={permissao} onChange={(e) => setPermissao(e.target.value as Permissao)}>
-                    <option value="visualizar">{ROTULO_PERMISSAO.visualizar} (só ver)</option>
-                    <option value="gerenciar">{ROTULO_PERMISSAO.gerenciar} (registrar doses e editar)</option>
-                  </select>
-                </div>
-              </div>
-              <button type="submit" className={`btn btn--primary ${enviando ? 'btn--loading' : ''}`} disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar convite'}</button>
-            </form>
+          <section className="card cuid-card" aria-labelledby="h-convidar">
+            <h3 id="h-convidar" className="cuid-card__titulo">Convidar uma pessoa</h3>
+            <p className="form-hint">Você gera um <strong>código e um link</strong> e envia pelo WhatsApp, SMS ou pessoalmente. Não precisa de e-mail.</p>
+
+            <div className="perm-opcoes" role="radiogroup" aria-label="O que a pessoa poderá fazer">
+              {PERMISSOES.map((o) => (
+                <label key={o.valor} className={`perm-opcao ${permissao === o.valor ? 'perm-opcao--ativa' : ''}`}>
+                  <input type="radio" name="permissao" className="perm-opcao__radio" checked={permissao === o.valor} onChange={() => setPermissao(o.valor)} />
+                  <span className="perm-opcao__icone" aria-hidden="true">{o.icone}</span>
+                  <span className="perm-opcao__texto"><strong>{o.titulo}</strong><small>{o.texto}</small></span>
+                  <span className="perm-opcao__marca" aria-hidden="true">{permissao === o.valor ? '●' : '○'}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="cuid-apelido">Para quem é? (opcional)</label>
+              <input id="cuid-apelido" type="text" value={apelido} onChange={(e) => setApelido(e.target.value)} placeholder="Ex.: Minha filha Ana" maxLength={60} />
+            </div>
+            <button type="button" className={`btn btn--primary btn--block ${criando ? 'btn--loading' : ''}`} onClick={() => void gerarConvite()} disabled={criando}>
+              {criando ? 'Gerando…' : 'Gerar convite'}
+            </button>
           </section>
 
-          <section className="card" aria-labelledby="h-lista-cuid">
-            <h3 id="h-lista-cuid" className="card-section-title">Meus cuidadores</h3>
-            {meus.length === 0 ? (
-              <p className="text-muted">Você ainda não convidou ninguém.</p>
+          {convites.length > 0 && (
+            <section aria-labelledby="h-pendentes" className="cuid-secao">
+              <h3 id="h-pendentes" className="cuid-secao__titulo">Convites aguardando ({convites.length})</h3>
+              <div className="cuid-pilha">
+                {convites.map((v) => (
+                  <ConviteCartao key={v.id} v={v} meuNome={usuario?.nome || ''} destaque={v.id === recemCriado} onCancelar={(x) => setRemover({ v: x, deixar: false })} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section aria-labelledby="h-ativos" className="cuid-secao">
+            <h3 id="h-ativos" className="cuid-secao__titulo">Meus cuidadores ({ativos.length})</h3>
+            {ativos.length === 0 ? (
+              <div className="cuid-vazio"><span aria-hidden="true">🫶</span><p>Ninguém acompanha você ainda. Gere um convite acima.</p></div>
             ) : (
               <ul className="cuid-lista">
-                {meus.map((v) => (
-                  <li key={v.id} className="cuid-item">
-                    <div className="cuid-item__avatar" aria-hidden="true">{(v.cuidador?.nome || v.cuidadorEmail).charAt(0).toUpperCase()}</div>
-                    <div className="cuid-item__info">
-                      <strong>{v.apelido || v.cuidador?.nome || v.cuidadorEmail}</strong>
-                      <span className="text-muted">{v.cuidadorEmail}</span>
-                      <span className={`badge ${v.status === 'ativo' ? 'badge--success' : 'badge--warning'}`}>
-                        <span aria-hidden="true">{v.status === 'ativo' ? '✓' : '⏳'}</span> {v.status === 'ativo' ? 'Ativo' : 'Convite pendente'}
-                      </span>
+                {ativos.map((v) => (
+                  <li key={v.id} className="cuid-pessoa">
+                    <div className="cuid-pessoa__avatar" aria-hidden="true">{inicial(v.apelido || v.cuidador?.nome)}</div>
+                    <div className="cuid-pessoa__info">
+                      <strong>{v.apelido || v.cuidador?.nome || 'Cuidador'}</strong>
+                      {v.apelido && v.cuidador?.nome && <span className="text-muted">{v.cuidador.nome}</span>}
+                      <span className="badge badge--success"><span aria-hidden="true">✓</span> Ativo</span>
                     </div>
-                    <div className="cuid-item__acoes">
-                      <label className="sr-only" htmlFor={`perm-${v.id}`}>Permissão de {v.apelido || v.cuidadorEmail}</label>
+                    <div className="cuid-pessoa__acoes">
+                      <label className="sr-only" htmlFor={`perm-${v.id}`}>Permissão de {v.apelido || v.cuidador?.nome}</label>
                       <select id={`perm-${v.id}`} value={v.permissao} onChange={(e) => void mudarPermissao(v, e.target.value as Permissao)}>
-                        <option value="visualizar">{ROTULO_PERMISSAO.visualizar}</option>
-                        <option value="gerenciar">{ROTULO_PERMISSAO.gerenciar}</option>
+                        <option value="visualizar">{ROTULO.visualizar}</option>
+                        <option value="gerenciar">{ROTULO.gerenciar}</option>
                       </select>
-                      <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => setRemover({ v, deixar: false })} aria-label={`Remover ${v.apelido || v.cuidadorEmail}`}>Remover</button>
+                      <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => setRemover({ v, deixar: false })} aria-label={`Remover ${v.apelido || v.cuidador?.nome}`}>Remover</button>
                     </div>
                   </li>
                 ))}
@@ -176,52 +276,52 @@ export default function CaregiversPage({ navigate }: Props) {
 
       {aba === 'ajudo' && (
         <div id="painel-ajudo" role="tabpanel" aria-labelledby="aba-ajudo" className="cuid-coluna">
-          {convites.length > 0 && (
-            <section className="card card--destaque" aria-labelledby="h-convites" role="region">
-              <h3 id="h-convites" className="card-section-title">Convites recebidos</h3>
-              <ul className="cuid-lista">
-                {convites.map((v) => (
-                  <li key={v.id} className="cuid-item">
-                    <div className="cuid-item__avatar" aria-hidden="true">{(v.paciente?.nome || '?').charAt(0).toUpperCase()}</div>
-                    <div className="cuid-item__info">
-                      <strong>{v.paciente?.nome}</strong>
-                      <span className="text-muted">quer que você {v.permissao === 'gerenciar' ? 'acompanhe e ajude' : 'acompanhe'}</span>
-                    </div>
-                    <div className="cuid-item__acoes">
-                      <button type="button" className="btn btn--success btn--sm" onClick={() => void responder(v, true)}><span aria-hidden="true">✓</span> Aceitar</button>
-                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => void responder(v, false)}>Recusar</button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          <section className={`card cuid-card ${previa ? 'cuid-card--destaque' : ''}`} aria-labelledby="h-entrar">
+            <h3 id="h-entrar" className="cuid-card__titulo">Recebeu um convite?</h3>
+            <p className="form-hint">Digite o código que a pessoa enviou. Se você abriu o link, o código já aparece aqui.</p>
+            <div className="entrar-linha">
+              <label className="sr-only" htmlFor="codigo-convite">Código do convite</label>
+              <input id="codigo-convite" type="text" className="input--codigo" value={codigoDigitado} onChange={(e) => setCodigoDigitado(e.target.value.toUpperCase())} placeholder="ABCD-2345" maxLength={12} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+              <button type="button" className={`btn btn--primary ${entrando ? 'btn--loading' : ''}`} onClick={() => void aceitar()} disabled={entrando || normalizarCodigo(codigoDigitado).length !== 8}>
+                {entrando ? 'Entrando…' : 'Aceitar convite'}
+              </button>
+            </div>
+            {previa && (
+              <p className="entrar-previa" role="status">
+                <span aria-hidden="true">💙</span> <strong>{previa.pacienteNome}</strong> convidou você para {previa.permissao === 'gerenciar' ? 'acompanhar e ajudar' : 'acompanhar'} os medicamentos.
+              </p>
+            )}
+            {erroCodigo && <p className="form-error" role="alert">{erroCodigo}{lerConvite() && <> <button type="button" className="link-btn" onClick={descartarConvite}>Limpar</button></>}</p>}
+          </section>
 
-          <section aria-labelledby="h-pacientes">
-            <h3 id="h-pacientes" className="card-section-title">Pessoas que eu ajudo</h3>
+          <section aria-labelledby="h-pacientes" className="cuid-secao">
+            <h3 id="h-pacientes" className="cuid-secao__titulo">Pessoas que eu ajudo ({pacientes.length})</h3>
             {pacientes.length === 0 ? (
-              <div className="card"><p className="text-muted">Você ainda não acompanha ninguém. Quando alguém convidar o seu e-mail, o convite aparece aqui.</p></div>
+              <div className="cuid-vazio"><span aria-hidden="true">🌱</span><p>Você ainda não acompanha ninguém. Quando alguém enviar um convite, use o código acima.</p></div>
             ) : (
               <ul className="cuid-grid">
                 {pacientes.map((v) => {
                   const r = resumos[v.pacienteId];
+                  const a7 = r?.adesao.dias7;
                   return (
-                    <li key={v.id} className="card cuid-paciente">
-                      <div className="cuid-item">
-                        <div className="cuid-item__avatar" aria-hidden="true">{(v.paciente?.nome || '?').charAt(0).toUpperCase()}</div>
-                        <div className="cuid-item__info">
+                    <li key={v.id} className="cuid-paciente">
+                      <div className="cuid-paciente__topo">
+                        <div className="cuid-pessoa__avatar" aria-hidden="true">{inicial(v.paciente?.nome)}</div>
+                        <div className="cuid-pessoa__info">
                           <strong>{v.paciente?.nome}</strong>
-                          <span className="badge badge--neutral">{ROTULO_PERMISSAO[v.permissao]}</span>
+                          <span className="badge badge--neutral">{ROTULO[v.permissao]}</span>
+                        </div>
+                        <div className="cuid-anel" role="img" aria-label={`Adesão de 7 dias: ${a7 == null ? 'sem dados' : a7 + '%'}`}>
+                          <strong>{a7 == null ? '—' : `${a7}%`}</strong><small>7 dias</small>
                         </div>
                       </div>
                       {r ? (
                         <dl className="cuid-resumo">
-                          <div><dt>Hoje</dt><dd>{r.dosesHoje.tomadas} tomadas · {r.dosesHoje.perdidas} perdidas · {r.dosesHoje.puladas} puladas</dd></div>
-                          <div><dt>Adesão 7 dias</dt><dd>{r.adesao.dias7 === null ? '—' : `${r.adesao.dias7}%`}</dd></div>
-                          <div><dt>Medicamentos</dt><dd>{r.medicamentosAtivos} ativos{r.estoqueBaixo > 0 ? ` · ${r.estoqueBaixo} com estoque baixo` : ''}</dd></div>
+                          <div><dt>Hoje</dt><dd>✓ {r.dosesHoje.tomadas} · ✕ {r.dosesHoje.perdidas} · — {r.dosesHoje.puladas}</dd></div>
+                          <div><dt>Medicamentos</dt><dd>{r.medicamentosAtivos} ativos{r.estoqueBaixo > 0 ? ` · ⚠ ${r.estoqueBaixo} com estoque baixo` : ''}</dd></div>
                         </dl>
                       ) : <p className="text-muted">Carregando resumo…</p>}
-                      <div className="cuid-item__acoes">
+                      <div className="cuid-pessoa__acoes">
                         <button type="button" className="btn btn--primary btn--sm" onClick={() => abrirPainel(v)}>Abrir painel</button>
                         <button type="button" className="btn btn--ghost btn--sm" onClick={() => setRemover({ v, deixar: true })}>Deixar de ajudar</button>
                       </div>
@@ -235,11 +335,19 @@ export default function CaregiversPage({ navigate }: Props) {
       )}
 
       {remover && (
-        <Modal titulo={remover.deixar ? 'Deixar de ajudar?' : 'Remover cuidador?'} tamanho="sm" onClose={() => setRemover(null)}
-          rodape={<><button type="button" className="btn btn--ghost" onClick={() => setRemover(null)}>Cancelar</button><button type="button" className="btn btn--danger" onClick={() => void confirmarRemocao()}>{remover.deixar ? 'Deixar de ajudar' : 'Remover'}</button></>}>
-          <p>{remover.deixar
-            ? `Você deixará de ver os medicamentos de ${remover.v.paciente?.nome} e de receber os alertas dele(a).`
-            : `${remover.v.apelido || remover.v.cuidadorEmail} perderá o acesso aos seus medicamentos e não receberá mais alertas.`}</p>
+        <Modal
+          titulo={remover.deixar ? 'Deixar de ajudar?' : remover.v.status === 'pendente' ? 'Cancelar convite?' : 'Remover cuidador?'}
+          tamanho="sm"
+          onClose={() => setRemover(null)}
+          rodape={<><button type="button" className="btn btn--ghost" onClick={() => setRemover(null)}>Voltar</button><button type="button" className="btn btn--danger" onClick={() => void confirmarRemocao()}>{remover.deixar ? 'Deixar de ajudar' : remover.v.status === 'pendente' ? 'Cancelar convite' : 'Remover'}</button></>}
+        >
+          <p>
+            {remover.deixar
+              ? `Você deixará de ver os medicamentos de ${remover.v.paciente?.nome} e de receber os alertas dessa pessoa.`
+              : remover.v.status === 'pendente'
+              ? 'O código e o link deste convite deixarão de funcionar.'
+              : `${remover.v.apelido || remover.v.cuidador?.nome || 'Esta pessoa'} perderá o acesso aos seus medicamentos e não receberá mais alertas.`}
+          </p>
         </Modal>
       )}
     </div>

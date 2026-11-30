@@ -7,10 +7,14 @@ import ForcaSenha, { senhaForte } from '../components/ForcaSenha';
 
 interface Props { navigate: (p: Page) => void; token: string }
 
+/** Duas formas de recuperar a senha: código recebido por e-mail OU chave de recuperação (sem e-mail). */
 export default function ResetPasswordPage({ navigate, token }: Props) {
-  const { redefinirSenha } = useAuth();
+  const { redefinirSenha, redefinirComChave } = useAuth();
   const { avisar } = useAcessibilidade();
-  const [codigo, setCodigo] = useState(token || '');
+  const [modo, setModo] = useState<'codigo' | 'chave'>(token === 'chave' ? 'chave' : 'codigo');
+  const [email, setEmail] = useState('');
+  const [codigo, setCodigo] = useState(token && token !== 'chave' ? token : '');
+  const [chave, setChave] = useState('');
   const [senha, setSenha] = useState('');
   const [conf, setConf] = useState('');
   const [mostrar, setMostrar] = useState(false);
@@ -20,24 +24,50 @@ export default function ResetPasswordPage({ navigate, token }: Props) {
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault();
     setErro('');
-    if (codigo.trim().length < 8) return setErro('Digite o código de 8 caracteres do e-mail.');
+    if (modo === 'codigo' && codigo.trim().length < 8) return setErro('Digite o código de 8 caracteres do e-mail.');
+    if (modo === 'chave') {
+      if (!/^\S+@\S+\.\S+$/.test(email)) return setErro('Informe o e-mail da sua conta.');
+      if (chave.replace(/[^A-Za-z0-9]/g, '').length < 16) return setErro('A chave de recuperação tem 16 letras e números (ex.: ABCD-EFGH-JKLM-NPQR).');
+    }
     if (!senhaForte(senha)) return setErro('A senha ainda não atende a todos os requisitos.');
     if (senha !== conf) return setErro('As senhas não conferem.');
+
     setCarregando(true);
-    const r = await redefinirSenha(codigo, senha);
+    const r = modo === 'codigo' ? await redefinirSenha(codigo, senha) : await redefinirComChave(email, chave, senha);
     setCarregando(false);
-    if (!r.ok) return setErro(r.mensagem || 'Código inválido ou expirado.');
+    if (!r.ok) return setErro(r.mensagem || (modo === 'codigo' ? 'Código inválido ou expirado.' : 'E-mail ou chave incorretos.'));
     avisar('Senha redefinida! Entre com a nova senha.', 'sucesso');
     navigate('login');
   };
 
   return (
-    <AuthShell titulo="Criar nova senha" subtitulo="Use o código que enviamos por e-mail" voltarPara="login" navigate={navigate}>
+    <AuthShell titulo="Criar nova senha" subtitulo={modo === 'codigo' ? 'Use o código que enviamos por e-mail' : 'Use a chave que você guardou no cadastro'} voltarPara="login" navigate={navigate}>
+      <div className="seg-modo" role="group" aria-label="Como recuperar">
+        <button type="button" aria-pressed={modo === 'codigo'} onClick={() => { setModo('codigo'); setErro(''); }}>✉️ Código do e-mail</button>
+        <button type="button" aria-pressed={modo === 'chave'} onClick={() => { setModo('chave'); setErro(''); }}>🔑 Chave de recuperação</button>
+      </div>
+
       <form className="auth-form" onSubmit={enviar} noValidate>
-        <div className="form-group">
-          <label htmlFor="res-codigo">Código do e-mail</label>
-          <input id="res-codigo" type="text" value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} maxLength={8} autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} className="input--codigo" placeholder="ABCD2345" />
-        </div>
+        {modo === 'codigo' ? (
+          <div className="form-group">
+            <label htmlFor="res-codigo">Código do e-mail</label>
+            <input id="res-codigo" type="text" value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} maxLength={8} autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} className="input--codigo" placeholder="ABCD2345" />
+            <p className="form-hint">Não chegou? Veja o spam, ou use a aba “Chave de recuperação”.</p>
+          </div>
+        ) : (
+          <>
+            <div className="form-group">
+              <label htmlFor="res-email">E-mail da conta</label>
+              <input id="res-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" placeholder="seu@email.com" />
+            </div>
+            <div className="form-group">
+              <label htmlFor="res-chave">Chave de recuperação</label>
+              <input id="res-chave" type="text" value={chave} onChange={(e) => setChave(e.target.value.toUpperCase())} maxLength={24} autoCapitalize="characters" spellCheck={false} autoComplete="off" className="input--codigo" placeholder="ABCD-EFGH-JKLM-NPQR" />
+              <p className="form-hint">Foi mostrada quando você criou a conta. Sem ela, use o código do e-mail.</p>
+            </div>
+          </>
+        )}
+
         <div className="form-group">
           <label htmlFor="res-senha">Nova senha</label>
           <div className="input-wrap">

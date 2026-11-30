@@ -1,5 +1,14 @@
-const URL_BASE: string =
-  (import.meta as any).env?.VITE_API_URL || 'https://certo-fb4t.onrender.com';
+/**
+ * Endereço da API. Aceita VITE_API_URL com ou sem "/api" no final e com ou sem "/"
+ * (antes, esquecer o "/api" fazia toda chamada cair em 404).
+ */
+function normalizarBase(bruto: string): string {
+  const semBarra = bruto.trim().replace(/\/+$/, '');
+  return /\/api$/i.test(semBarra) ? semBarra : `${semBarra}/api`;
+}
+const URL_BASE: string = normalizarBase(
+  (import.meta as any).env?.VITE_API_URL || 'https://certo-fb4t.onrender.com'
+);
 
 export const CHAVE_TOKEN = 'medsync_token';
 
@@ -77,6 +86,10 @@ export const api = {
     esqueciSenha: (email: string) => requisicao<any>('POST', '/auth/esqueci-senha', { email }, SEM_AUTH),
     redefinirSenha: (token: string, novaSenha: string) =>
       requisicao<any>('POST', '/auth/redefinir-senha', { token, novaSenha }, SEM_AUTH),
+    /** Plano B sem e-mail: redefine a senha com a chave de recuperação. */
+    redefinirComChave: (email: string, chave: string, novaSenha: string) =>
+      requisicao<any>('POST', '/auth/redefinir-com-chave', { email, chave, novaSenha }, SEM_AUTH),
+    gerarChaveRecuperacao: (senha: string) => requisicao<{ chaveRecuperacao: string }>('POST', '/auth/chave-recuperacao', { senha }),
   },
 
   medicamentos: {
@@ -103,15 +116,20 @@ export const api = {
   },
 
   cuidadores: {
+    /** Meus cuidadores + convites ainda não aceitos (com o código para reenviar). */
     meus: () => requisicao<{ dados: any[] }>('GET', '/cuidadores/meus'),
-    convidar: (email: string, permissao: string, apelido?: string) =>
-      requisicao<any>('POST', '/cuidadores/convidar', { email, permissao, apelido }),
+    /** Gera um convite (código + link). Nada é enviado por e-mail. */
+    criarConvite: (permissao: string, apelido?: string) =>
+      requisicao<{ dados: any; mensagem: string }>('POST', '/cuidadores/convites', { permissao, apelido }),
+    /** Pública: quem convidou (usada na tela de login/cadastro de quem recebeu o link). */
+    previaConvite: (codigo: string) =>
+      requisicao<{ dados: { pacienteNome: string; permissao: string; expiraEm: string } }>(
+        'GET', `/cuidadores/convite/${encodeURIComponent(codigo)}`, undefined, SEM_AUTH
+      ),
+    entrar: (codigo: string) => requisicao<{ dados: any; mensagem: string }>('POST', '/cuidadores/entrar', { codigo }),
     atualizar: (id: string, dados: { permissao?: string; apelido?: string }) =>
       requisicao<any>('PATCH', `/cuidadores/${id}`, dados),
     revogar: (id: string) => requisicao<any>('DELETE', `/cuidadores/${id}`),
-    convites: () => requisicao<{ dados: any[] }>('GET', '/cuidadores/convites'),
-    aceitar: (id: string) => requisicao<any>('POST', `/cuidadores/${id}/aceitar`),
-    recusar: (id: string) => requisicao<any>('POST', `/cuidadores/${id}/recusar`),
     pacientes: () => requisicao<{ dados: any[] }>('GET', '/cuidadores/pacientes'),
     resumo: (pacienteId: string) => requisicao<{ dados: any }>('GET', `/cuidadores/pacientes/${pacienteId}/resumo`),
   },

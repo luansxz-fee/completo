@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Page } from '../components/AppRouter';
 import AuthShell from '../components/AuthShell';
+import BannerConvite from '../components/BannerConvite';
 import ForcaSenha, { senhaForte } from '../components/ForcaSenha';
 
 interface Props { navigate: (p: Page, dado?: string) => void }
@@ -40,6 +41,7 @@ export default function RegisterPage({ navigate }: Props) {
 
   return (
     <AuthShell titulo="Crie sua conta" subtitulo="Leva menos de um minuto. Não precisa confirmar e-mail." navigate={navigate}>
+      <BannerConvite modo="cadastro" />
       <form className="auth-form" onSubmit={enviar} noValidate>
         <div className="form-group">
           <label htmlFor="reg-nome">Nome completo</label>

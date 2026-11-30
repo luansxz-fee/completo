@@ -20,6 +20,7 @@ const pushService = require('./services/pushService');
 function origemPermitida(origem) {
   if (!origem) return true; // app mobile, curl, health checks
   if (env.frontendUrls.includes(origem.replace(/\/$/, ''))) return true;
+  if (env.corsVercel && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.vercel\.app$/i.test(origem)) return true;
   if (!env.producao && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origem)) return true;
   return false;
 }
@@ -54,6 +55,7 @@ function criarApp() {
       horario: new Date().toISOString(),
       banco: bancoOk ? 'conectado' : 'desconectado',
       email: emailService.escolherProvedor(),
+      emailPronto: emailService.podeEnviar(),
       push: pushService.pushHabilitado() ? 'ativo' : 'inativo',
     });
   });

@@ -6,6 +6,7 @@ import { PacienteProvider } from './context/PacienteContext';
 import { MedProvider } from './context/MedContext';
 import AppRouter from './components/AppRouter';
 import BotaoAcessibilidade from './components/BotaoAcessibilidade';
+import ChaveRecuperacaoModal from './components/ChaveRecuperacaoModal';
 import './index.css';
 import './styles/extras.css';
 
@@ -18,6 +19,7 @@ export default function App() {
             <MedProvider>
               <AppRouter />
               <BotaoAcessibilidade />
+              <ChaveRecuperacaoModal />
             </MedProvider>
           </PacienteProvider>
         </AcessibilidadeProvider>

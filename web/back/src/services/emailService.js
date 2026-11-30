@@ -26,6 +26,19 @@ function escolherProvedor() {
   return 'console';
 }
 
+/** Brevo: chave de API começa com "xkeysib-" · Resend: começa com "re_". Texto de exemplo não serve. */
+function chaveDoProvedorValida(provedor = escolherProvedor()) {
+  if (provedor === 'brevo') return /^xkeysib-[A-Za-z0-9-]{30,}$/.test(String(process.env.BREVO_API_KEY || '').trim());
+  if (provedor === 'resend') return /^re_[A-Za-z0-9_]{16,}$/.test(String(process.env.RESEND_API_KEY || '').trim());
+  if (provedor === 'smtp') return !!(process.env.EMAIL_USUARIO && process.env.EMAIL_SENHA);
+  return false;
+}
+
+/** Existe um provedor real E a chave tem cara de chave de verdade. */
+function podeEnviar() {
+  return escolherProvedor() !== 'console' && chaveDoProvedorValida();
+}
+
 function emailConfigurado() {
   return escolherProvedor() !== 'console';
 }
@@ -34,6 +47,9 @@ function diagnostico() {
   const provedor = escolherProvedor();
   const de = remetente();
   const avisos = [];
+  if (provedor !== 'console' && !chaveDoProvedorValida(provedor)) {
+    avisos.push(provedor === 'brevo' ? 'BREVO_API_KEY parece texto de exemplo (a chave real começa com "xkeysib-"). Nenhum e-mail será enviado até corrigir.' : `A chave de ${provedor} parece inválida. Nenhum e-mail será enviado até corrigir.`);
+  }
   if (provedor === 'console') avisos.push('Nenhum provedor de e-mail configurado: os códigos NÃO são enviados (defina BREVO_API_KEY e EMAIL_REMETENTE).');
   if (provedor === 'smtp') avisos.push('SMTP costuma ser bloqueado no plano gratuito do Render. Prefira o Brevo.');
   if (provedor === 'resend') avisos.push('O Resend só entrega a qualquer endereço depois de verificar um domínio; sem isso entrega apenas ao dono da conta.');
@@ -41,6 +57,8 @@ function diagnostico() {
   return {
     provedor,
     configurado: provedor !== 'console',
+    chaveValida: chaveDoProvedorValida(provedor),
+    pronto: provedor !== 'console' && chaveDoProvedorValida(provedor),
     remetente: de.email,
     avisos,
   };
@@ -152,6 +170,18 @@ async function enviar({ para, assunto, html, texto }) {
     return { provedor };
   }
 
+  if (!chaveDoProvedorValida(provedor)) {
+    const erro = new Error(
+      provedor === 'brevo'
+        ? 'BREVO_API_KEY inválida: uma chave do Brevo começa com "xkeysib-" e tem dezenas de caracteres. Gere uma em Brevo → SMTP & API → API Keys.'
+        : provedor === 'resend'
+        ? 'RESEND_API_KEY inválida: uma chave do Resend começa com "re_".'
+        : 'Credenciais SMTP ausentes.'
+    );
+    erro.codigo = 'CHAVE_INVALIDA';
+    throw erro;
+  }
+
   if (provedor === 'brevo') await enviarPorBrevo(msg);
   else if (provedor === 'resend') await enviarPorResend(msg);
   else await enviarPorSmtp(msg);
@@ -234,20 +264,6 @@ async function enviarAlertaCuidador(destino, nomeCuidador, { paciente, medicamen
   });
 }
 
-async function enviarConviteCuidador(destino, { paciente, permissao }) {
-  const acao = permissao === 'gerenciar' ? 'acompanhar e ajudar a gerenciar' : 'acompanhar';
-  return enviar({
-    para: destino,
-    assunto: `${paciente} convidou você para ajudar no MedSync`,
-    html: layout({
-      titulo: 'Você recebeu um convite',
-      introducao: `<strong>${escapar(paciente)}</strong> convidou você para ${acao} os medicamentos dela(e) no MedSync. Entre (ou crie uma conta com este e-mail) e aceite o convite na página <strong>Cuidadores</strong>.`,
-      botao: { texto: 'Abrir o MedSync', url: env.frontendUrls[0] },
-    }),
-    texto: `${paciente} convidou você para ${acao} os medicamentos no MedSync. Acesse ${env.frontendUrls[0]} e aceite o convite na página Cuidadores.`,
-  });
-}
-
 async function enviarEstoqueBaixo(destino, nome, { medicamento, restante }) {
   return enviar({
     para: destino,
@@ -263,6 +279,8 @@ async function enviarEstoqueBaixo(destino, nome, { medicamento, restante }) {
 
 module.exports = {
   enviar,
+  podeEnviar,
+  chaveDoProvedorValida,
   emailConfigurado,
   diagnostico,
   escolherProvedor,
@@ -270,6 +288,5 @@ module.exports = {
   enviarEmailRecuperacao,
   enviarLembreteDose,
   enviarAlertaCuidador,
-  enviarConviteCuidador,
   enviarEstoqueBaixo,
 };

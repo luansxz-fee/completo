@@ -160,22 +160,38 @@ test('cuidador: convite, aceite, leitura, escrita conforme permissão e revogaç
   }, { token: paciente.token });
   const med = r.json.dados;
 
-  r = await req('POST', '/api/cuidadores/convidar', { email: cuidador.email, permissao: 'visualizar' }, { token: paciente.token });
+  const antesEmails = email.ultimosEmails.length;
+  r = await req('POST', '/api/cuidadores/convites', { permissao: 'visualizar', apelido: 'Minha filha' }, { token: paciente.token });
   assert.equal(r.status, 201);
   const vinculoId = r.json.dados.id;
-  assert.match(email.ultimosEmails.at(-1).assunto, /convidou/);
+  const codigo = r.json.dados.codigo;
+  assert.match(codigo, /^[A-Z2-9]{8}$/);
+  assert.equal(email.ultimosEmails.length, antesEmails, 'convite NÃO envia e-mail');
 
-  // intruso não consegue aceitar convite alheio
-  r = await req('POST', `/api/cuidadores/${vinculoId}/aceitar`, null, { token: intruso.token });
+  // pública: quem recebeu o link vê quem convidou (sem estar logado)
+  r = await req('GET', `/api/cuidadores/convite/${codigo.slice(0, 4)}-${codigo.slice(4)}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.dados.pacienteNome, 'Gil');
+  r = await req('GET', '/api/cuidadores/convite/ZZZZZZZZ');
   assert.equal(r.status, 404);
-  // sem aceitar, não tem acesso
+
+  // o próprio paciente não pode usar o convite; código errado não funciona; sem aceitar não há acesso
+  r = await req('POST', '/api/cuidadores/entrar', { codigo }, { token: paciente.token });
+  assert.equal(r.status, 400);
+  r = await req('POST', '/api/cuidadores/entrar', { codigo: 'AAAAAAAA' }, { token: cuidador.token });
+  assert.equal(r.status, 404);
   r = await req('GET', '/api/medicamentos', null, { token: cuidador.token, paciente: paciente.id });
   assert.equal(r.status, 403);
 
-  r = await req('GET', '/api/cuidadores/convites', null, { token: cuidador.token });
+  // o convidado entra com a PRÓPRIA conta (aceita com ou sem hífen/minúsculas)
+  r = await req('POST', '/api/cuidadores/entrar', { codigo: `${codigo.slice(0, 4)}-${codigo.slice(4)}`.toLowerCase() }, { token: cuidador.token });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.dados.status, 'ativo');
+  // uso único: o mesmo código não serve para outra pessoa
+  r = await req('POST', '/api/cuidadores/entrar', { codigo }, { token: intruso.token });
+  assert.equal(r.status, 404);
+  r = await req('GET', '/api/cuidadores/pacientes', null, { token: cuidador.token });
   assert.equal(r.json.dados.length, 1);
-  r = await req('POST', `/api/cuidadores/${vinculoId}/aceitar`, null, { token: cuidador.token });
-  assert.equal(r.status, 200);
 
   // visualizar: lê, mas não escreve
   r = await req('GET', '/api/medicamentos', null, { token: cuidador.token, paciente: paciente.id });
@@ -219,8 +235,8 @@ test('lembretes: avisa na hora, não repete, alerta cuidador e marca perdida', a
   await ativo(cuidador);
 
   const hoje = dataLocal('America/Sao_Paulo');
-  let r = await req('POST', '/api/cuidadores/convidar', { email: cuidador.email, permissao: 'visualizar' }, { token: paciente.token });
-  await req('POST', `/api/cuidadores/${r.json.dados.id}/aceitar`, null, { token: cuidador.token });
+  let r = await req('POST', '/api/cuidadores/convites', { permissao: 'visualizar' }, { token: paciente.token });
+  await req('POST', '/api/cuidadores/entrar', { codigo: r.json.dados.codigo }, { token: cuidador.token });
 
   r = await req('POST', '/api/medicamentos', {
     nome: 'Sinvastatina', dosagem: '20', unidade: 'mg', frequencia: 'Diário', horarios: ['10:00'], dataInicio: somarDias(hoje, -3),
@@ -272,9 +288,10 @@ test('dose esquecida vira "perdida" no servidor após a tolerância', async () =
   assert.equal(r.status, 201);
   const dia = somarDias(hoje, 1);
   const res = await lembretes.processar({ agora: new Date(`${dia}T08:30:00-03:00`) });
-  assert.equal(res.perdidas, 1);
+  assert.ok(res.perdidas >= 1);
   const Log = require('../src/models/LogModel');
-  const docs = await Log.RegistroDose.find({ usuario_id: u.id }).lean();
+  const docs = await Log.RegistroDose.find({ usuario_id: u.id, data_dose: dia }).lean();
+  assert.equal(docs.length, 1);
   assert.equal(docs[0].situacao, 'perdida');
   assert.equal(docs[0].automatico, true);
   assert.equal(docs[0].data_dose, dia);
@@ -418,5 +435,84 @@ test('recuperação de senha em produção sem provedor de e-mail avisa, em vez 
     assert.equal(r.status, 503);
   } finally {
     process.env.NODE_ENV = antes;
+  }
+});
+
+test('convite vencido ou cancelado não funciona; lista mostra convites pendentes com o código', async () => {
+  const dono = await criarUsuario('Dona Convite', 'dona@teste.com');
+  const amigo = await criarUsuario('Amigo Convidado', 'amigo@teste.com');
+  let r = await req('POST', '/api/cuidadores/convites', { permissao: 'gerenciar' }, { token: dono.token });
+  const { id, codigo } = r.json.dados;
+  r = await req('GET', '/api/cuidadores/meus', null, { token: dono.token });
+  const pendente = r.json.dados.find((v) => v.id === id);
+  assert.equal(pendente.status, 'pendente');
+  assert.equal(pendente.codigo, codigo, 'o paciente consegue rever o código para reenviar');
+
+  // cancelar
+  r = await req('DELETE', `/api/cuidadores/${id}`, null, { token: dono.token });
+  assert.equal(r.status, 200);
+  r = await req('POST', '/api/cuidadores/entrar', { codigo }, { token: amigo.token });
+  assert.equal(r.status, 404);
+
+  // vencido
+  r = await req('POST', '/api/cuidadores/convites', { permissao: 'visualizar' }, { token: dono.token });
+  const VinculoModel = require('../src/models/VinculoModel');
+  await VinculoModel.Vinculo.updateOne({ _id: r.json.dados.id }, { $set: { expira_em: new Date(Date.now() - 1000) } });
+  const codigoVelho = r.json.dados.codigo;
+  r = await req('POST', '/api/cuidadores/entrar', { codigo: codigoVelho }, { token: amigo.token });
+  assert.equal(r.status, 404);
+  r = await req('GET', `/api/cuidadores/convite/${codigoVelho}`);
+  assert.equal(r.status, 404);
+});
+
+test('chave de recuperação: vem no cadastro e redefine a senha SEM e-mail', async () => {
+  const e = 'sememail@teste.com';
+  let r = await req('POST', '/api/auth/registrar', { nome: 'Pessoa Chave', email: e, senha: 'Senha@123' });
+  assert.equal(r.status, 201);
+  const chave = r.json.chaveRecuperacao;
+  assert.match(chave, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/);
+  const token = r.json.token;
+  const antes = email.ultimosEmails.length;
+
+  r = await req('POST', '/api/auth/redefinir-com-chave', { email: e, chave: 'AAAA-BBBB-CCCC-DDDD', novaSenha: 'Nova@12345' });
+  assert.equal(r.status, 400, 'chave errada');
+  r = await req('POST', '/api/auth/redefinir-com-chave', { email: 'ninguem@teste.com', chave, novaSenha: 'Nova@12345' });
+  assert.equal(r.status, 400, 'mesma resposta para e-mail inexistente');
+  r = await req('POST', '/api/auth/redefinir-com-chave', { email: e, chave: chave.toLowerCase().replace(/-/g, ' '), novaSenha: 'fraca' });
+  assert.equal(r.status, 422, 'senha fraca recusada');
+
+  r = await req('POST', '/api/auth/redefinir-com-chave', { email: e, chave: chave.toLowerCase().replace(/-/g, ' '), novaSenha: 'Nova@12345' });
+  assert.equal(r.status, 200);
+  assert.ok(r.json.novaChave && r.json.novaChave !== chave, 'a chave usada é trocada por uma nova');
+  assert.equal(email.ultimosEmails.length, antes, 'nenhum e-mail necessário');
+
+  r = await req('POST', '/api/auth/login', { email: e, senha: 'Nova@12345' });
+  assert.equal(r.status, 200);
+  r = await req('POST', '/api/auth/redefinir-com-chave', { email: e, chave, novaSenha: 'Outra@12345' });
+  assert.equal(r.status, 400, 'a chave antiga não vale mais');
+
+  // gerar nova chave exige a senha
+  r = await req('POST', '/api/auth/chave-recuperacao', { senha: 'errada' }, { token });
+  assert.equal(r.status, 401);
+  r = await req('POST', '/api/auth/chave-recuperacao', { senha: 'Nova@12345' }, { token });
+  assert.equal(r.status, 200);
+  assert.match(r.json.chaveRecuperacao, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/);
+});
+
+test('chaves de exemplo (texto curto) no ambiente são ignoradas em vez de quebrar o push/e-mail', async () => {
+  assert.equal(push.chaveVapidValida('abcdefgh', 'abcdefgh'), false);
+  const par = require('web-push').generateVAPIDKeys();
+  assert.equal(push.chaveVapidValida(par.publicKey, par.privateKey), true);
+
+  const guardado = { p: process.env.EMAIL_PROVIDER, b: process.env.BREVO_API_KEY };
+  process.env.EMAIL_PROVIDER = 'brevo';
+  process.env.BREVO_API_KEY = 'abcdefgh';
+  try {
+    assert.equal(email.podeEnviar(), false);
+    await assert.rejects(email.enviar({ para: 'a@b.com', assunto: 'x', texto: 'x', html: 'x' }), /xkeysib-/);
+    assert.ok(email.diagnostico().avisos.some((a) => /exemplo|xkeysib/.test(a)));
+  } finally {
+    process.env.EMAIL_PROVIDER = guardado.p;
+    if (guardado.b === undefined) delete process.env.BREVO_API_KEY; else process.env.BREVO_API_KEY = guardado.b;
   }
 });

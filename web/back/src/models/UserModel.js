@@ -16,6 +16,10 @@ const usuarioSchema = new mongoose.Schema(
 
     fuso_horario: { type: String, default: FUSO_PADRAO },
 
+    // Plano B para recuperar a senha sem e-mail (só o HMAC é guardado)
+    chave_recuperacao_hash: { type: String, default: null },
+    chave_recuperacao_em: { type: Date, default: null },
+
     notificacoes: {
       push: { type: Boolean, default: true },
       email_lembretes: { type: Boolean, default: true },
@@ -97,6 +101,14 @@ const UsuarioModel = {
     return Usuario.findByIdAndUpdate(id, { $set: campos }, { returnDocument: 'after', runValidators: true });
   },
 
+  /** Gera uma nova chave de recuperação (invalida a anterior) e devolve o texto UMA vez. */
+  async definirChaveRecuperacao(id) {
+    const chaves = require('../services/chaveRecuperacao');
+    const chave = chaves.gerar();
+    await Usuario.findByIdAndUpdate(id, { $set: { chave_recuperacao_hash: chaves.hash(chave), chave_recuperacao_em: new Date() } });
+    return chave;
+  },
+
   async alterarSenha(id, novaSenha) {
     if (!mongoose.Types.ObjectId.isValid(id)) return;
     await Usuario.findByIdAndUpdate(id, { senha: await this.hash(novaSenha) });
@@ -132,6 +144,7 @@ const UsuarioModel = {
       email: u.email,
       avatar: u.avatar || null,
       emailVerificado: !!u.email_verificado,
+      temChaveRecuperacao: !!u.chave_recuperacao_hash,
       fusoHorario: u.fuso_horario || FUSO_PADRAO,
       notificacoes: {
         push: n.push !== false,

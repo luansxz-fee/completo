@@ -13,6 +13,10 @@ import ProfilePage from '../pages/ProfilePage';
 import CaregiversPage from '../pages/CaregiversPage';
 import Layout from './Layout';
 import { registrarServiceWorker } from '../hooks/useNotificacoes';
+import { capturarConviteDaUrl, lerConvite } from '../utils/convite';
+
+// Link de convite (#convite=CODIGO): guarda o código e segue para entrar/criar conta.
+capturarConviteDaUrl();
 
 export type Page =
   | 'landing' | 'login' | 'register' | 'forgot-password' | 'reset-password'
@@ -60,6 +64,14 @@ export default function AppRouter() {
     if (window.location.hash !== `#${p}`) window.location.hash = p;
     else setPagina(p);
   }, []);
+
+  // Quem chegou por um link de convite e já está logado vai direto para Cuidadores.
+  useEffect(() => {
+    if (usuario && lerConvite() && pagina !== 'caregivers') {
+      window.history.replaceState(null, '', '#caregivers');
+      setPagina('caregivers');
+    }
+  }, [usuario, pagina]);
 
   // Depois de entrar (ou cadastrar), o endereço deixa de ser #login/#register.
   useEffect(() => {

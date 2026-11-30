@@ -28,6 +28,7 @@ export default function ForgotPasswordPage({ navigate }: Props) {
       <AuthShell titulo="Confira o seu e-mail" subtitulo="Se o endereço estiver cadastrado, enviamos um código de 8 caracteres (vale por 1 hora)." voltarPara="login" navigate={navigate}>
         <div className="form-success" role="status">Código enviado para <strong>{email}</strong>. Olhe também o spam.</div>
         <button type="button" className="btn btn--primary btn--block" onClick={() => navigate('reset-password')}>Já tenho o código</button>
+        <p className="auth-form__footer">O e-mail não chegou? <button type="button" className="link-btn" onClick={() => navigate('reset-password', 'chave')}>Usar minha chave de recuperação</button></p>
       </AuthShell>
     );
   }
@@ -44,6 +45,7 @@ export default function ForgotPasswordPage({ navigate }: Props) {
           {carregando ? 'Enviando…' : 'Enviar código'}
         </button>
       </form>
+      <p className="auth-form__footer">Guardou a chave de recuperação? <button type="button" className="link-btn" onClick={() => navigate('reset-password', 'chave')}>Usar a chave</button></p>
     </AuthShell>
   );
 }

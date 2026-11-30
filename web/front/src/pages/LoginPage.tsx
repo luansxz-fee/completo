@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Page } from '../components/AppRouter';
 import AuthShell from '../components/AuthShell';
+import BannerConvite from '../components/BannerConvite';
 
 interface Props { navigate: (p: Page, dado?: string) => void }
 
@@ -26,6 +27,7 @@ export default function LoginPage({ navigate }: Props) {
 
   return (
     <AuthShell titulo="Bem-vindo de volta" subtitulo="Entre com a sua conta MedSync" navigate={navigate}>
+      <BannerConvite modo="login" />
       <form className="auth-form" onSubmit={enviar} noValidate>
         <div className="form-group">
           <label htmlFor="login-email">E-mail</label>

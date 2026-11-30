@@ -11,12 +11,29 @@ const { env } = require('../config/env');
 const InscricaoPushModel = require('../models/InscricaoPushModel');
 const ConfiguracaoModel = require('../models/ConfiguracaoModel');
 
+/** Chave pública VAPID = 65 bytes (base64url); privada = 32 bytes. Texto de exemplo não serve. */
+function chaveVapidValida(publica, privada) {
+  try {
+    const b64 = (t) => Buffer.from(String(t).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    const pub = b64(publica);
+    const priv = b64(privada);
+    return pub.length === 65 && pub[0] === 4 && priv.length === 32;
+  } catch {
+    return false;
+  }
+}
+
 let chaves = null; // { publica, privada }
 let configurado = false;
 let enviador = null; // permite trocar nos testes
 
 async function iniciar() {
-  if (env.vapidPublica && env.vapidPrivada) {
+  if (env.vapidPublica || env.vapidPrivada) {
+    if (!chaveVapidValida(env.vapidPublica, env.vapidPrivada)) {
+      console.warn('ATENÇÃO: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY no ambiente são inválidas (parecem texto de exemplo). Ignorando e usando chaves geradas automaticamente. Apague essas duas variáveis do Render.');
+    }
+  }
+  if (chaveVapidValida(env.vapidPublica, env.vapidPrivada)) {
     chaves = { publica: env.vapidPublica, privada: env.vapidPrivada, origem: 'ambiente' };
   } else {
     const salvo = await ConfiguracaoModel.obterOuCriar('vapid', () => {
@@ -76,4 +93,4 @@ async function enviarParaUsuario(usuarioId, payload) {
   return entregues;
 }
 
-module.exports = { iniciar, pushHabilitado, chavePublica, enviarParaUsuario, definirEnviador };
+module.exports = { chaveVapidValida, iniciar, pushHabilitado, chavePublica, enviarParaUsuario, definirEnviador };

@@ -8,6 +8,7 @@ const VinculoModel = require('../models/VinculoModel');
 const InscricaoPushModel = require('../models/InscricaoPushModel');
 const email = require('../services/emailService');
 const { validarEmailReal } = require('../services/emailRealService');
+const chaves = require('../services/chaveRecuperacao');
 const { env } = require('../config/env');
 
 const senhaForte = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
@@ -69,11 +70,15 @@ const AuthController = {
         usuario = await UsuarioModel.criar({ nome, email: checagem.email, senha, fusoHorario });
       }
 
+      const chaveRecuperacao = await UsuarioModel.definirChaveRecuperacao(usuario._id);
+      usuario = await UsuarioModel.buscarPorId(usuario._id);
+
       return res.status(201).json({
         sucesso: true,
         mensagem: 'Conta criada com sucesso!',
         token: gerarToken(usuario),
         usuario: UsuarioModel.formatar(usuario),
+        chaveRecuperacao, // mostrada uma única vez: o site pede para a pessoa guardar
       });
     } catch (erro) {
       next(erro);
@@ -201,8 +206,8 @@ const AuthController = {
 
       if (!usuario) return res.json(generica);
 
-      if (!email.emailConfigurado() && process.env.NODE_ENV === 'production') {
-        console.error('[AUTH] recuperação de senha pedida, mas nenhum provedor de e-mail está configurado (BREVO_API_KEY).');
+      if (!email.podeEnviar() && process.env.NODE_ENV === 'production') {
+        console.error('[AUTH] recuperação de senha pedida, mas o e-mail não está configurado corretamente:', email.diagnostico().avisos.join(' | '));
         return res.status(503).json({
           sucesso: false,
           mensagem: 'A recuperação de senha por e-mail está indisponível no momento. Fale com quem administra o MedSync.',
@@ -225,6 +230,40 @@ const AuthController = {
       }
 
       return res.json({ ...generica, espera: 60, ...(exporCodigoDev() ? { codigoDesenvolvimento: codigo } : {}) });
+    } catch (erro) {
+      next(erro);
+    }
+  },
+
+  /** Gera uma nova chave de recuperação (a anterior deixa de valer). Exige a senha. */
+  async gerarChaveRecuperacao(req, res, next) {
+    try {
+      if (!(await UsuarioModel.verificarSenha(req.body.senha, req.usuarioDoc.senha))) {
+        return res.status(401).json({ sucesso: false, mensagem: 'Senha incorreta.' });
+      }
+      const chaveRecuperacao = await UsuarioModel.definirChaveRecuperacao(req.usuarioId);
+      return res.json({ sucesso: true, chaveRecuperacao });
+    } catch (erro) {
+      next(erro);
+    }
+  },
+
+  /** Redefine a senha com a chave de recuperação, sem e-mail. Devolve uma chave NOVA (a usada deixa de valer). */
+  async redefinirComChave(req, res, next) {
+    try {
+      const { email: emailBruto, chave, novaSenha } = req.body;
+      if (typeof novaSenha !== 'string' || !senhaForte.test(novaSenha)) {
+        return res.status(400).json({ sucesso: false, mensagem: MSG_SENHA });
+      }
+      const usuario = await UsuarioModel.buscarPorEmail(emailBruto);
+      // mesma resposta (e mesmo trabalho) para e-mail inexistente ou chave errada
+      const confere = chaves.confere(chave, usuario?.chave_recuperacao_hash);
+      if (!usuario || !confere) {
+        return res.status(400).json({ sucesso: false, mensagem: 'E-mail ou chave de recuperação incorretos.' });
+      }
+      await UsuarioModel.alterarSenha(usuario._id, novaSenha);
+      const novaChave = await UsuarioModel.definirChaveRecuperacao(usuario._id);
+      return res.json({ sucesso: true, mensagem: 'Senha redefinida com sucesso', novaChave });
     } catch (erro) {
       next(erro);
     }
